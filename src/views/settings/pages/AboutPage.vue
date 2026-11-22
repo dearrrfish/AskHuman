@@ -56,8 +56,9 @@ const {
     <template v-if="updateInfo.applyMode === 'automatic'">{{
       updateDone ? t("settings.about.updatedRestartHint") : t("settings.about.applyAfterAnswer")
     }}</template>
+    <template v-else-if="updateInfo.applyMode === 'manualNix'">{{ t("settings.about.nixManaged") }}</template>
     <template v-else>{{ t("settings.about.manualUnavailable") }}</template>
-    <template #action>
+    <template #action v-if="updateInfo.applyMode !== 'manualNix'">
       <button
         v-if="updateInfo.applyMode === 'automatic' && !updateDone"
         class="btn btn-primary"
@@ -89,7 +90,7 @@ const {
   <SCallout v-if="updateError" tone="err" data-testid="update-error">{{ updateError }}</SCallout>
 
   <SGroup
-    v-if="updateInfo && updateInfo.available && updateInfo.applyMode !== 'automatic'"
+    v-if="updateInfo && updateInfo.available && (updateInfo.applyMode === 'manualDirect' || updateInfo.applyMode === 'manualNpm')"
     id="manual-update-steps"
     :title="t('settings.ui.about.manual')"
     :footer="t('settings.about.prepareManualHint')"
