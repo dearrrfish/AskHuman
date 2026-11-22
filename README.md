@@ -50,6 +50,14 @@ AskHuman "Is it working?" -o! "Yes" -o "No"   # try it
 
 AskHuman runs on macOS, Windows (x64) and Linux (x64). If you prefer a plain download, take the archive for your platform from [GitHub Releases](https://github.com/Naituw/AskHuman/releases) and put `AskHuman` on your `PATH`. On Linux the window needs WebKitGTK (for example `libwebkit2gtk-4.1`).
 
+Nix (`x86_64-linux`) users can run the flake with Git LFS enabled or import `homeManagerModules.askhuman`:
+
+```bash
+nix run 'git+https://github.com/dearrrfish/AskHuman.git?ref=main&lfs=1'
+```
+
+The Flake provides `packages.x86_64-linux.askhuman`, `apps.x86_64-linux.default`, `devShells.x86_64-linux.default`, `overlays.default`, and `homeManagerModules.askhuman` (declarative settings, secret file provisioning, agent integrations, and systemd user services). See the [Nix development guide](docs/nix/development.md) and [Home Manager options reference](docs/nix/askhuman-options.md). Update Nix installations through the configuration or profile that installed them.
+
 ## Documentation
 
 - [Settings](docs/wiki/settings.en.md) · [Environment variables](docs/wiki/environment-variables.en.md)

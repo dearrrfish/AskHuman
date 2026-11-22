@@ -50,6 +50,14 @@ AskHuman "能用了吗？" -o! "能用" -o "不能用"  # 试问一句
 
 支持 macOS、Windows（x64）和 Linux（x64）。也可以从 [GitHub Releases](https://github.com/Naituw/AskHuman/releases) 下载对应平台的压缩包，把 `AskHuman` 放进 `PATH`。Linux 上的窗口依赖 WebKitGTK（例如 `libwebkit2gtk-4.1`）。
 
+Nix（`x86_64-linux`）用户可使用启用 Git LFS 的 Flake 运行或接入 `homeManagerModules.askhuman`：
+
+```bash
+nix run 'git+https://github.com/dearrrfish/AskHuman.git?ref=main&lfs=1'
+```
+
+Flake 提供 `packages.x86_64-linux.askhuman`、`apps.x86_64-linux.default`、`devShells.x86_64-linux.default`、`overlays.default` 以及 `homeManagerModules.askhuman`（声明式配置、密钥文件注入、Agent 集成与 systemd 用户服务）。详见[Nix 开发文档](docs/nix/development.md)与 [Home Manager 选项参考](docs/nix/askhuman-options.md)。Nix 安装请通过原配置或 profile 更新。
+
 ## 文档
 
 - [设置](docs/wiki/settings.md) · [环境变量](docs/wiki/environment-variables.md)
