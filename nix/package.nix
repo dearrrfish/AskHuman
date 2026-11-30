@@ -28,6 +28,7 @@ let
         "src"
         "scripts"
         ".agents/skills/ios-testflight/scripts"
+        ".agents/skills/relay-release/scripts"
         "docs/public/ios"
         "docs/wiki/ios-broker.md"
         "docs/wiki/ios-broker.en.md"
