@@ -27,12 +27,20 @@ pub struct Materialized {
 struct View<'a> {
     /// Pending, ascending by `(key, hlc, id)`.
     pending: Vec<(&'a str, &'a Entity)>,
-    /// Done, ascending by `(done time, id)`.
+    /// Done, ascending by `(done time, state HLC, id)`.
     done: Vec<(&'a str, &'a Entity)>,
 }
 
 fn done_ms(e: &Entity) -> u64 {
     e.dn.as_ref().map_or(0, |d| d.ms)
+}
+
+fn done_order<'a>(
+    ms: u64,
+    entity: Option<&'a Entity>,
+    id: &'a str,
+) -> (u64, Option<(&'a str, &'a str)>) {
+    (ms, entity.map(|e| (e.st.h.as_str(), id)))
 }
 
 fn index(state: &State) -> HashMap<&str, View<'_>> {
@@ -49,7 +57,7 @@ fn index(state: &State) -> HashMap<&str, View<'_>> {
         view.pending
             .sort_by(|a, b| (&a.1.ord.v, &a.1.ord.h, a.0).cmp(&(&b.1.ord.v, &b.1.ord.h, b.0)));
         view.done
-            .sort_by(|a, b| (done_ms(a.1), a.0).cmp(&(done_ms(b.1), b.0)));
+            .sort_by_key(|&(id, e)| done_order(done_ms(e), Some(e), id));
     }
     by_project
 }
@@ -204,8 +212,13 @@ fn materialize_key(
                 });
             }
         }
-        // Chronological, oldest first; the sort is stable so equal times keep their order.
-        kept.sort_by_key(|d| d.done_at_ms);
+        // Use the same order when selecting candidates and trimming the merged history.
+        // Equal-time entries without a synced entity retain their existing relative order.
+        kept.sort_by(|a, b| {
+            let a = done_order(a.done_at_ms, ent(&a.id), &a.id);
+            let b = done_order(b.done_at_ms, ent(&b.id), &b.id);
+            a.cmp(&b)
+        });
         if kept.len() > limit {
             let overflow = kept.len() - limit;
             for d in kept.drain(..overflow) {
@@ -425,6 +438,23 @@ mod tests {
         let m = materialize(&f0, &s0, 0);
         assert!(m.file.projects.is_empty() && m.file.history.is_empty());
         assert_eq!(m.cleanup.len(), 1);
+    }
+
+    #[test]
+    fn history_trims_by_execution_order_when_times_match() {
+        let mut s = linked(&[("/a", Some(P))]);
+        put(&mut s, "z-oldest", St::Done, "", 500);
+        put(&mut s, "a-middle", St::Done, "", 500);
+        let before = materialize(&TodoFile::default(), &s, 2);
+        put(&mut s, "m-newest", St::Done, "", 500);
+        let history = vec!["a-middle", "m-newest"];
+
+        // An existing device and a new one must keep the same most recent executions.
+        let after = materialize(&before.file, &s, 2);
+        assert_eq!(hist_ids(&after.file, "/a"), history);
+        let fresh = materialize(&TodoFile::default(), &s, 2);
+        assert_eq!(hist_ids(&fresh.file, "/a"), history);
+        assert_eq!(materialize(&after.file, &s, 2).file, after.file);
     }
 
     #[test]
