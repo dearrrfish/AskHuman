@@ -489,6 +489,7 @@ pub(crate) fn build_task(
         question.push_str(&note);
     }
     TaskRequest {
+        dsh_origin: None,
         caller_cwd: None,
         native_request_id: None,
         message: MessagePrompt::new(message, Vec::new()),

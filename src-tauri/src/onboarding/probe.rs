@@ -209,6 +209,7 @@ pub fn build_task(target: ProbeTarget, nonce: &str, lang: Lang) -> TaskRequest {
         ),
     };
     TaskRequest {
+        dsh_origin: None,
         caller_cwd: None,
         native_request_id: Some(native_id(target, nonce)),
         message: MessagePrompt::new(explanation.to_string(), Vec::new()),

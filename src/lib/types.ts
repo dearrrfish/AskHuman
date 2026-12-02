@@ -38,6 +38,8 @@ export interface AskRequest {
   annotatable?: boolean;
   /** One of the setup wizard's own test questions (docs/specs/onboarding.md D11): the popup shows no setup pointer on it; absent = false. */
   setupProbe?: boolean;
+  /** DSH requests accept option selections and plain text. */
+  dshBridge?: boolean;
 }
 
 /** Why a question came through away mode: the Agent asked for it, it asked repeatedly, or the user asked it to ask. */

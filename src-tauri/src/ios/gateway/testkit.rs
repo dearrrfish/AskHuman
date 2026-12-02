@@ -825,6 +825,7 @@ pub fn sample_ask(id: &str) -> (Arc<AskRequest>, RequestView) {
         quick_replies: Vec::new(),
         annotatable: false,
         setup_probe: false,
+        dsh_bridge: false,
     };
     let view = RequestView {
         id: id.to_string(),
@@ -869,6 +870,7 @@ pub fn sample_ask(id: &str) -> (Arc<AskRequest>, RequestView) {
                 .collect(),
             select_only: false,
             single: false,
+            dsh_bridge: false,
             whats_next: false,
             todo_queue: false,
             quick_replies: Vec::new(),

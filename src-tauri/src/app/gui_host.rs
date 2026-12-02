@@ -103,6 +103,7 @@ pub struct TrayData {
     pub pending_requests: Vec<ipc::PendingRequestInfo>,
     /// 活动 agent 摘要（托盘「Agent 状态」子菜单逐条列出，spec agent-interject D7）。
     pub agents: Vec<ipc::TrayAgentInfo>,
+    dsh_profiles: Vec<crate::dsh_bridge::presence::ProfileStatus>,
     /// 各渠道最近未恢复的故障（R7：托盘警示项，点击打开设置渠道 tab）。
     pub channel_issues: Vec<ipc::ChannelIssueInfo>,
     /// Away mode and per-session mute (icon moon badge, menu group, per-Agent toggles, capsule).
@@ -709,7 +710,14 @@ pub fn refresh_tray(app: &AppHandle) {
         return;
     };
     let up = state.daemon_up.load(Ordering::SeqCst);
-    let data = state.data.lock().unwrap().clone();
+    let mut data = state.data.lock().unwrap().clone();
+    if !up {
+        use crate::dsh_bridge::presence::{authorized_profiles, ProfileStatus};
+        data.dsh_profiles = authorized_profiles()
+            .into_iter()
+            .map(|(path, binding, _)| ProfileStatus::disconnected(&path, binding))
+            .collect();
+    }
     let integration_updates = state.integration_updates.lock().unwrap().clone();
     let update_action = state.update_action.lock().unwrap().clone();
     let lang = state.lang();
@@ -732,6 +740,7 @@ pub fn refresh_tray(app: &AppHandle) {
         dark_tray,
         setup_pending,
     );
+    sig.push_str(&format!("|{:?}", data.dsh_profiles));
     sig.push_str(if crate::daemon::handoff::failed() {
         "|handoff-failed"
     } else {
@@ -1257,7 +1266,8 @@ fn build_specs(
     // require agentTasks to be enabled. With lifecycle tracking it moves into the Agent section,
     // 用户定案 2026-07-25）；未开启（无 Agent 区）时留在窗口区兜底。
     let new_task_available = crate::integrations::agent_launch::terminal_available();
-    if new_task_available && !lifecycle_on {
+    let show_agents = lifecycle_on || !data.dsh_profiles.is_empty();
+    if new_task_available && !show_agents {
         nodes.push(Node::item(
             "open_new_task",
             i18n::tr(lang, "tray.newTask").to_string(),
@@ -1269,7 +1279,7 @@ fn build_specs(
     // 「打开 Agent 状态窗口」直达项 + 忙闲概览子菜单（标签即「工作中 w · 空闲 i」，
     // 逐 agent：在控制台查看 / 发送消息 / 待办 / 聚焦终端；工作中在前）+
     // 「新建 Agent 任务」末项。
-    if lifecycle_on {
+    if show_agents {
         nodes.push(Node::separator("sep.agents_section"));
         nodes.push(Node::item(
             "open_agents",
@@ -1278,7 +1288,7 @@ fn build_specs(
         ));
         let agents = if up { data.agents.as_slice() } else { &[] };
         // Reserve the macOS row so the first Agent can appear without shifting the root menu.
-        if !agents.is_empty() || cfg!(target_os = "macos") {
+        if !agents.is_empty() || (lifecycle_on && cfg!(target_os = "macos")) {
             let mut children: Vec<Node> = Vec::new();
             for a in agents {
                 // Agent 条目前缀用与 /watch 卡片一致的状态圆点，避免仅靠排序区分工作中/空闲。
@@ -1396,6 +1406,9 @@ fn build_specs(
                 !children.is_empty(),
                 children,
             ));
+        }
+        if !data.dsh_profiles.is_empty() {
+            nodes.push(dsh_tray_menu(&data.dsh_profiles, lang));
         }
         if new_task_available {
             nodes.push(Node::item(
@@ -1555,6 +1568,59 @@ fn truncate_chars(s: &str, max: usize) -> String {
 }
 
 /// 托盘菜单事件分派（由 launch() 的全局 `on_menu_event` 在宿主进程中调用）。
+fn dsh_tray_menu(profiles: &[crate::dsh_bridge::presence::ProfileStatus], lang: Lang) -> Node {
+    use crate::dsh_bridge::presence::SessionState;
+
+    let mut rows = vec![Node::item(
+        "goto:dsh-watch",
+        i18n::tr(lang, "tray.agentOpenConsole").to_string(),
+        true,
+    )];
+    for profile in profiles {
+        let connection = i18n::tr(
+            lang,
+            if profile.connected {
+                "tray.dshConnected"
+            } else {
+                "tray.dshDisconnected"
+            },
+        );
+        rows.push(Node::item(
+            format!("dsh.profile.{}", profile.binding_id),
+            format!(
+                "{} · {connection}",
+                truncate_chars(&profile.profile_name, AGENT_TITLE_MAX_CHARS)
+            ),
+            false,
+        ));
+        for session in profile.sessions.iter().take(8) {
+            let state = if profile.connected {
+                match session.state {
+                    SessionState::Running => "tray.dshRunning",
+                    SessionState::Waiting => "tray.dshWaiting",
+                    SessionState::Idle => "tray.dshIdle",
+                }
+            } else {
+                "tray.dshDisconnected"
+            };
+            let id = session
+                .session_id
+                .strip_prefix("session-")
+                .unwrap_or(&session.session_id);
+            rows.push(Node::item(
+                format!("dsh.session.{}.{}", profile.binding_id, session.session_id),
+                format!(
+                    "{} · {}",
+                    truncate_chars(id, AGENT_TITLE_MAX_CHARS),
+                    i18n::tr(lang, state)
+                ),
+                false,
+            ));
+        }
+    }
+    Node::submenu("dsh.status", "DeepSeek Harness", true, rows)
+}
+
 pub fn on_menu_event(app: &AppHandle, id: &str) {
     // 待答子菜单项：聚焦对应弹窗（向 daemon 发 FocusRequest，由 daemon 转发到该请求的弹窗进程）。
     if let Some(request_id) = id.strip_prefix("focus_req:") {
@@ -2255,6 +2321,7 @@ fn start_status_subscription(app: AppHandle) {
                                 pending,
                                 pending_requests,
                                 agents,
+                                dsh_profiles,
                                 channel_issues,
                                 away,
                             })) => {
@@ -2281,6 +2348,7 @@ fn start_status_subscription(app: AppHandle) {
                                         pending,
                                         pending_requests,
                                         agents,
+                                        dsh_profiles,
                                         channel_issues,
                                         away,
                                     };

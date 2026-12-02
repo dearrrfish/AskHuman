@@ -1,0 +1,49 @@
+# AskHuman × DeepSeek Harness Beta 交接
+
+工作区为当前 AskHuman 检出。来源为当前 Beta 讨论及 DSH 会话 `session-a612baab-bb98-4ccd-acd9-47eb4813b4ff`。当前阶段是定范围与验收口径。
+
+## 已定范围
+
+- Alpha 正在 Minos（NixOS／Wayland）实机测试。Beta 同样暂缓非本机环境的实机验收。Beta 收尾须在同一候选提交上跑完桌面 CI 编译和测试、Nix CI，并纳入 DSH 专项回归。
+- 基础菜单与设置纳入 Beta 验收。DSH 以 profile 和 Cordis Host 插件为接入单位。通用 Agent 状态入口可以复用，DSH 的授权和操作按自身能力呈现。
+- Alpha 基线采用 `@askhuman/dsh 0.1.2`、DSH Web Standard `0.2.2-rc.5`、同机同 OS 账户、显式授权及可限单会话。普通阻塞问答已验本机弹窗和真实 Telegram，覆盖原工具答复、首答、DSH Stop 撤卡、迟答失效和不兼容回退。
+- `confirmStop` 是 Alpha 已实现能力，默认关闭。自然结束时可以发确认卡。继续或回复指令在原回合续跑，结束或跳过关闭回合。DSH 已排队输入和活跃 Goal 优先。新消息、手动停止或停用撤卡。Minos 已通过真实 Telegram 验证续跑与结束，桌面确认卡待补验。记录为 41 项 Host 单测、30 项隔离冒烟通过。
+
+## Beta 实现提案
+
+| 入口 | 提案 |
+|---|---|
+| AskHuman 设置 → Agents → DeepSeek Harness | 专用卡片选择本机 DSH profile、查看／授予／撤销授权。分别呈现本机授权、Host 连接与实际接管能力，Host 状态缺失时显示未连接或未知。 |
+| DSH Web → 插件 → AskHuman → 配置 | 复用原生插件配置，包含 `executable`、`enabled`、`confirmStop` 和 `sessionIds`。插件启用与问答启用分开。`confirmStop` 默认关闭。省略 `sessionIds` 覆盖符合条件的会话，空数组覆盖零会话。 |
+| AskHuman 托盘 → Agent 状态／控制台 | 只读 Watch 仍是提案。展示已授权 DSH 会话的运行、待输入、空闲、断连及控制台入口。仅接入 DSH 时也应有入口。检查撤权、停用、重连和旧连接状态失效。 |
+
+## 后置与待定
+
+- `show_last` 的 DSH 会话精确查询、`whats_next` 的任务交接及 `todo_*` 的可信项目归属尚待定范围。Alpha 已保存问答历史和 DSH 工具结果。`confirmStop` 只提供原回合结束前的继续／结束语义。
+- 主动中断、任意时点插话、唤醒、新建／Fork、聚焦终端、「要求提问」、会话级离开／静音及完整会话导出暂列后续。DSH `sessionController.cancel` 只绑定会话 ID，反向停止需要解决晚到动作命中新回合的竞态。审批、计划审阅、定时题沿用 DSH 原生路径。附件和附注尚未桥接。
+- 非本机与其他渠道实测后置。Slack／飞书／钉钉和 iOS 有部分适配证据，尚缺 DSH 真机闭环。保持平台与渠道分项结论。
+
+## 验收与接续
+
+- 本机验收用一份干净的 Minos profile，覆盖插件安装、授权、限定单会话、弹窗与 Telegram 问答／撤卡、桌面自然结束确认，以及设置和托盘。覆盖仅 DSH 与其他 Agent 共存、撤权／停用和重连。
+- 候选提交跑 `.github/workflows/build.yml` 的 macOS arm64／x64、Windows x64、Linux x64 构建与相应测试，并跑 `.github/workflows/nix-check.yml`。显式接入 DSH bundle 单测、打包和 Linux 隔离冒烟。先确认干净 runner 可获得固定版本 `0.2.2-rc.5` 的 DSH 安装。`pnpm test` 当前不执行 bundle 单测。
+- 进入实现前核对工作树并按项目约定确认执行位置。交接时在 `fix/nix-relay-release-tests`，DSH bundle、冒烟脚本和集成计划仍有未跟踪文件，候选提交必须实际包含这些输入。
+- 本会话已完成边界梳理与交接。新会话从确认只读 Watch 和设置提案的具体范围、列本机验收项及确认 CI 安装依赖开始。
+
+## 实施状态（2026-12-02）
+
+Beta 已在主工作树实施，Alpha 基线仍保留在同一候选内。
+
+- 设置：Agents 页新增 DeepSeek Harness 卡片，可选择、填写和浏览本机 profile，分别显示本机授权、Host 连接与问答接管能力，并支持授予和撤销。Tauri 命令路由已纳入 integration 组并由现有穷举测试覆盖。
+- Host：`@askhuman/dsh 0.2.0` 继续复用 DSH 原生配置，`enabled` 与问答路由分离，`confirmStop` 默认关闭，`sessionIds` 省略与空数组语义不变；新增只读 Watch 连接，按 profile 授权代次和连接代次隔离，撤权、停用、daemon 换代和旧连接失效都有回归。
+- 托盘与控制台：已授权 profile 即使没有普通 Agent 也显示 DeepSeek Harness 子菜单；Agent 控制台新增只读会话列表，覆盖运行、待输入、空闲和断连。入口不提供反向控制。
+- 自动化：`pnpm test` 通过；DSH 相关 Rust 测试 16 项通过；隔离冒烟 36 项通过，使用官方 Node `24.21.0`、固定 DSH `0.2.2-rc.5`、干净 npm prefix 和真实安装版 Cordis，覆盖真实 DSH 的三种状态、撤权、停用、重连与 daemon 换代。桌面 CI 新增 DSH bundle 单测、打包和 Linux 冒烟，actionlint 通过。
+- 原生验收：私有 Sway 中的托盘 StatusNotifier/DBusMenu 与只读 Watch 已通过，截图和菜单 JSON 在 `src-tauri/target/dsh-beta/ui-settings-boECvR/`。设置卡已在重建候选上原生打开，`dsh_settings_status` 正常返回且不再报命令缺失；该 headless Sway 没有指针能力，原生选择、授予／撤销、文件选择器和错误路径未完成，这些交互由 5 项组件测试和浏览器渲染检查覆盖。
+- 待完成：推送候选并在同一 SHA 运行桌面与 Nix CI；用独立测试 bot 重验真实 Telegram；补验桌面自然结束确认卡；非本机平台与渠道分项验收。
+
+## 依据
+
+- [集成计划与 Alpha 证据](dsh-agent-integration.md#自然结束确认)
+- [插件配置与结束确认](../../integrations/dsh/README.md)
+- [延期与 Alpha 日用记录](../PROGRESS.md)
+- [桌面 CI](../../.github/workflows/build.yml) · [Nix CI](../../.github/workflows/nix-check.yml) · [隔离冒烟](../../scripts/dsh-bridge-smoke.mjs)

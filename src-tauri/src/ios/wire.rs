@@ -566,6 +566,8 @@ pub struct AskView {
     pub select_only: bool,
     pub single: bool,
     #[serde(default, skip_serializing_if = "is_false")]
+    pub dsh_bridge: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
     pub whats_next: bool,
     /// The options that carry a todo are the project's live queue, which the phone lists itself with
     /// its complete / delete / add actions (docs/specs/todo-list-actions.md D10): a Stop confirmation

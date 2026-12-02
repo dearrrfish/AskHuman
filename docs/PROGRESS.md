@@ -1427,3 +1427,34 @@ iOS App 双架构模拟器编译、前端类型检查、Clippy 与编译器生�
 `70b8584a2592`）原子替换到现有 npm 包目标，后台已 exec 接管新文件；原 Mac 与手机身份、
 2 条待答请求的 ID、本月累计均保留，TLS 连接和手机推送状态正常，统计保存成功。
 本月早期手机丢失的统计无法从现有文件重建，界面保留历史不完整提示。
+
+## 待验收：DeepSeek Harness 一等问答集成（NixOS 与 Telegram 已验）
+
+2026-11-30 按用户要求执行 [`docs/plans/dsh-agent-integration.md`](plans/dsh-agent-integration.md) 的 W0–W3：AskHuman CLI/daemon 的结构化问答桥、DSH Cordis bundle、共享协议夹具、纯文本约束和隔离冒烟脚本均已在主工作树落地。计划 §7 记录了命令与结果。
+
+真实桌面与 NixOS Dev Instance 的验收步骤见 [`docs/plans/dsh-dev-instance-test.md`](plans/dsh-dev-instance-test.md)。2026-11-30 已执行 P0–P3 的选项路径：Dev Instance 在 NixOS/Wayland 上安装为 `0.18.3`，真实弹窗完成自定义文字与取消；真实 DSH headless + mock LLM 在全新 profile 安装 bundle 后，弹窗选择「选项 A」，工具结果与 Dev history 闭环。正式 `0.18.2` daemon/socket/history 未变；详见计划 §10。
+
+- [x] Dev Instance P0–P2：NixOS 安装、真实弹窗自定义文字、取消、同一 Dev daemon 重复请求、正式实例隔离。
+- [x] 真实 DSH → Dev 弹窗（选项路径）：bundle 去掉 optional peer/`instanceof`，改用能力检查；全新 profile 安装成功；同 namespace 启动 daemon 与 DSH 后 `ask` accepted；DSH 任务跳过 Dev test-profile 门；弹窗选项与工具结果闭环。
+- [x] P3 变体：自定义文字、跳过、取消、Stop（最终构建；证据在测试计划 §10）。
+本机 A1–A7 已通过，验收矩阵、26 项冒烟和私有 Nix profile 替换与回滚见[集成计划 §7](plans/dsh-agent-integration.md#2026-12-01-a1a7-本机验收)。
+
+- [ ] Minos 日用 Alpha 反馈：2026-12-01 通过当前 NixOS 基线加单包覆盖，使用 `switch-to-configuration test` 激活 AskHuman `0.18.3`。启动 generation 538 保留 `0.18.2`。daemon 原 PID 完成换代、Telegram 连通、切换前历史校验一致。激活时独立 GUI host 占用单实例，正常退出后 systemd GUI host 接管。首条沙箱 CLI 问答因调用方断开撤回，改用主机用户环境后，用户从桌面弹窗回复「本次正常」，CLI 和历史都收到。继续收集日用场景中的操作步骤、渠道、现象和影响。
+- [ ] 暂缓 A8 剩余实测：Slack/Feishu/DingTalk 的真实卡片及各渠道的 4,096/2,900/75 字符边界。保留 NixOS 桌面与独立 Telegram 的实测记录。
+- [ ] Dev Workbench 在本次 NixOS 验收卡在 `Working / Worktree`。Dev 的 `--settings channel` 可打开并完成 Telegram 配置，Workbench 停滞原因待定位。
+- [ ] 暂缓非 NixOS 平台实测。macOS、iOS、Windows、PTC、ACP、headless 与远程 Host 的支持范围各自验收后再更新。
+- [ ] Minos 的 `@askhuman/dsh 0.1.2` 结束确认已通过单会话真实 Telegram 续跑，待收集新确认卡作为桌面弹窗发出并作答的日用反馈。[集成计划](plans/dsh-agent-integration.md#自然结束确认)
+- [ ] W4 状态与反向控制：只读 Watch 已实现并通过本机与隔离冒烟；远程主动 Stop、插话、代次与游标续读仍未实现。
+- [ ] W5 扩展：新建/Fork、审批、定时题、附件各自立项。
+
+回滚顺序：先在 DSH 停用 bundle，等待在途撤卡，再运行 `AskHuman dsh disable --profile-dir <目录>`；AskHuman 历史保留。回滚二进制前先排空在途 DSH 请求并确认旧端可读取当前数据。
+
+## Beta：DSH 授权、只读状态与候选验收
+
+2026-12-02 按 [`docs/plans/dsh-beta-handoff.md`](plans/dsh-beta-handoff.md) 在主工作树实施 Beta。设置卡、只读 Watch、托盘与 Agent 控制台入口、`dshWatchVersion` 能力协商和 DSH 专项 CI 已落地。`pnpm test`、DSH 相关 Rust 测试 16 项、隔离冒烟 36 项（官方 Node `24.21.0`、固定 DSH `0.2.2-rc.5`）通过。私有 Sway 已验证托盘子菜单和只读控制台；设置卡在重建候选上原生打开且命令路由正常，原生授予／撤销受 headless 指针能力限制，由组件测试和浏览器渲染检查覆盖。
+
+- [ ] 推送同一候选提交，运行 `.github/workflows/build.yml` 的 macOS arm64／x64、Windows x64、Linux x64 构建与测试，以及 `.github/workflows/nix-check.yml`。
+- [ ] 用独立测试 bot 重验真实 Telegram 问答与撤卡；本机当前没有可用的独立 Dev 渠道预设。
+- [ ] 补验桌面自然结束确认卡。`confirmStop` 仍默认关闭，Alpha 只在真实 Telegram 验过续跑与结束。
+- [ ] 非本机平台与渠道分项验收：macOS、iOS、Windows、PTC、ACP、headless、远程 Host，以及 Slack／飞书／钉钉的 DSH 真机闭环。
+- [ ] 后续能力：远程主动 Stop、任意时点插话、新建／Fork、审批、定时题、附件、`show_last` 精确查询、`whats_next` 任务交接和 `todo_*` 项目归属。

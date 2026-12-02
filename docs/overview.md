@@ -121,11 +121,13 @@ AskHuman/
         todo_cmd.rs          todo add/list/attach/detach/rm/clear 子命令
         todo_sync_cmd.rs     隐藏的 todo-sync 子命令（排障与 helper 拉起 tick 的入口）
         away_cmd.rs          away on/off/status 子命令（status 直读状态文件、不拉起 Daemon）
+        dsh_bridge.rs        DeepSeek Harness profile 登记与内部 NDJSON helper
         file_attachment.rs   -f 路径解析与校验
         output.rs            文本/JSON 结果格式化
         image_writer.rs      回复图片落盘
         help.rs              CLI 帮助与版本文案
 
+      dsh_bridge.rs          DSH 子进程协议、profile 授权与题目/答案规范化
       models.rs              请求、选项、结果与 Confirm 共用模型
       config.rs              AppConfig 读写、默认值与旧路径兼容
       paths.rs               home/config/temp/history/IPC 等路径，paths/account.rs 查询账户与验证 fixture
@@ -340,7 +342,7 @@ CLI、Popup Host、GUI Host 与 Daemon 共用 NDJSON 消息类型（`ClientMsg` 
 
 恢复能力另用带默认值的 `StatusInfo.recoveryVersion` 协商，`Recover` / `Recovery` 信封只在声明能力的连接间使用。
 旧端始终走原入口并只收到原消息，所以恢复能力本身不改变协议号。稳定恢复入口绕过指纹让位，避免存活旧 CLI/窗口将新后台换回旧构建。
-每次扩展继续审计全部发送点和窗口广播，具体约束见 [即时换新](specs/daemon-live-update.md)。
+每次扩展继续审计全部发送点和窗口广播，具体约束见 [即时换新](specs/daemon-live-update.md)。DSH 的 `DshWatch` 同样先在该连接读取 `dshWatchVersion`，用独立版本交换状态；原有 `Status`、`TrayState` 和 `AgentsState` 的 DSH 字段均为带默认值的增量字段。
 
 ## 前端 ↔ 后端命令（`commands.rs` ↔ `lib/ipc.ts`）
 
@@ -547,6 +549,14 @@ Daemon 里的又一个渠道：手机上的 AskHuman App 回答问题、看 / �
 - `agents update [<agent>]` 按当前 mode 重新 reconcile 单家或全部托管产物；重复设置相同 mode 也会完整更新，但不改独立保存的 capability 偏好。
 - 多配置目录与外部宿主兼容（规格 `docs/specs/agent-profiles-and-host-guards.md`）：六家 Agent 均支持经 `agents profile` 或设置页追加额外配置目录（`agent-profiles.json`），与主目录共享模式及 capability 偏好并各自维护独立所有权账本；Unix 上只读扫描外部宿主为各 provider 实例创建的 Antigravity 隔离目录，需用户显式启用才写入真实插件目录。外部宿主委派出来的子会话（宿主 CLI 报告它有父线程或父子关系）在全六家 Agent 的 CLI/MCP/Hook 入口静默（`agents/external_host.rs`）；Pi Extension 在 `--mode rpc` 或宿主设置了线程环境变量时禁用后台控制轮询与 Stop 自动续跑。宿主接口的字面量（环境变量名、CLI 与数据目录位置、提示词标签）只作为字符串数据留在 `external_host.rs`、`agent_profiles.rs`、`transcript_full.rs` 与 Pi Extension 里，其余代码与文档不依赖宿主叫什么。
 - `config` 是通用键值兜底，`doctor` 汇总 Daemon、已装二进制、渠道和集成；两者复用同一配置与集成模块，不维护第二套逻辑。`doctor install` 单独检查已装二进制（`install.sh` 装完后调用）。
+
+## DeepSeek Harness 问答桥
+
+> [配置与使用](../integrations/dsh/README.md) · [集成设计](plans/dsh-agent-integration.md)
+
+- DSH Web Standard `0.2.2-rc.5` 的 Cordis Host bundle 位于 `integrations/dsh/`。AskHuman 在设置「Agents」或 `dsh enable|status|disable --profile-dir <绝对目录>` 中管理本机 profile 授权，Host 在 DSH 原生插件设置中管理 `executable`、默认关闭的 `enabled`／`confirmStop` 和可选的 `sessionIds`。省略会话列表覆盖符合条件的普通根会话，空列表覆盖零会话。
+- Host 经受管 `AskHuman __dsh-bridge` 子进程提交题目和接收结果，Daemon 在接单时验证本机授权。`dshBridgeVersion` 协商后复用现有恢复存储与 `Call`／`Resume`／`Cancel`／`Delivered`。DSH 请求只接受选项和纯文本，Away／Mute 自动答复映射为工具错误。
+- 只读 Watch 通过另一条本机连接和 `dshWatchVersion` 协商。Daemon 以 profile 授权代次和连接身份约束快照，托盘与桌面控制台展示连接和会话状态。Watch 只传会话 ID 与状态，授权撤销后隐藏，断连状态仅保留在内存中。
 
 ## MCP 支持（CLI 之外的第二种集成形态）
 

@@ -82,6 +82,14 @@ pub struct StatusInfo {
     /// Stable request-recovery bootstrap. Clients inspect Status before sending Recover.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub recovery_version: u32,
+    /// DSH admissions may only follow Status on a connection advertising this capability.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub dsh_bridge_version: u32,
+    /// The read-only DSH watch link is negotiated on its own connection.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub dsh_watch_version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dsh_profiles: Vec<crate::dsh_bridge::presence::ProfileStatus>,
     /// A verification client must reject a peer that would ignore its isolation metadata.
     #[serde(default)]
     pub development_verification_version: u32,
@@ -160,6 +168,9 @@ pub struct ChannelIssueInfo {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskRequest {
+    /// Internal recovery metadata. Public Submit paths reject a claimed DSH origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) dsh_origin: Option<crate::dsh_bridge::Origin>,
     /// Actual invocation directory, distinct from the session's stable project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub caller_cwd: Option<String>,
@@ -255,6 +266,15 @@ pub struct TaskRequest {
 }
 
 impl TaskRequest {
+    pub(crate) fn claims_dsh_origin(&self) -> bool {
+        self.dsh_origin.is_some()
+            || self.agent_kind.as_deref() == Some("dsh")
+            || self
+                .agent_session_id
+                .as_deref()
+                .is_some_and(|id| id.trim().starts_with(crate::dsh_bridge::SESSION_PREFIX))
+    }
+
     pub fn popup_kind(&self) -> PopupRequestKind {
         // Older Stop-hook clients identify their requests only by disabling history.
         if self.stop_confirmation || (!self.record_history && self.message.development.is_none()) {
@@ -592,6 +612,12 @@ pub enum ClientMsg {
     Recover {
         version: u32,
         operation: serde_json::Value,
+    },
+    /// Sent only on a socket whose Status reply advertised the watch version.
+    DshWatch {
+        version: u32,
+        permit: crate::dsh_bridge::Permit,
+        snapshot: crate::dsh_bridge::presence::Snapshot,
     },
     CodexDesktop {
         operation: crate::codex_desktop::Operation,
@@ -1013,6 +1039,8 @@ pub enum ServerMsg {
     /// `agents` 为记录数组，前端按类型分组、按状态排序渲染。
     AgentsState {
         agents: serde_json::Value,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dsh_profiles: Vec<crate::dsh_bridge::presence::ProfileStatus>,
         /// Away mode and per-session mute (console banner, sidebar glyphs, per-session menu).
         /// Absent while nothing is set (and from an older daemon).
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1054,6 +1082,8 @@ pub enum ServerMsg {
         /// 旧 daemon 缺此字段 → 空 Vec（父项退回普通「打开状态窗口」条目）。
         #[serde(default)]
         agents: Vec<TrayAgentInfo>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        dsh_profiles: Vec<crate::dsh_bridge::presence::ProfileStatus>,
         /// 各渠道最近未恢复的故障（R7；旧 daemon 缺此字段 → 空 Vec，托盘不显示警示）。
         #[serde(default)]
         channel_issues: Vec<ChannelIssueInfo>,
@@ -1341,6 +1371,9 @@ mod tests {
         let info = StatusInfo {
             system_fixture: None,
             recovery_version: 0,
+            dsh_bridge_version: 0,
+            dsh_watch_version: 0,
+            dsh_profiles: Vec::new(),
             development_verification_version: 1,
             development_remote_outlets: vec![],
             pid: 7,
@@ -1368,6 +1401,8 @@ mod tests {
         assert!(json.contains(r#""exePath":"/bin/AskHuman""#));
         assert!(json.contains(r#""binaryConflict":{"sinceMs":1"#));
         let back: StatusInfo = serde_json::from_str(&json).unwrap();
+        assert!(!json.contains("dshBridgeVersion"));
+        assert_eq!(back.dsh_bridge_version, 0);
         assert_eq!(back.fingerprint, Some(Fingerprint { size: 5, hash: 9 }));
         assert_eq!(back.binary_conflict.unwrap().client_pid, 11);
 
@@ -1544,6 +1579,7 @@ mod tests {
                 launch_id: Some("123e4567-e89b-12d3-a456-426614174000".to_string()),
                 mode: Some("mute".to_string()),
             }],
+            dsh_profiles: Vec::new(),
             channel_issues: vec![ChannelIssueInfo {
                 channel: "slack".to_string(),
                 message: "invalid_auth".to_string(),

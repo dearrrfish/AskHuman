@@ -558,7 +558,8 @@ impl RequestRegistry {
         // 收敛键一并算好存下，后续合流查找不必重算（spec duplicate-ask-coalescing D1/D2）。
         let session_key = super::ask_dedup::session_key(&task);
         let away_session_key = super::away::session_key_of(&task);
-        let (fingerprint, coalesce_fingerprint, draft_key) = if task.r#async {
+        let dsh_bridge = task.dsh_origin.is_some();
+        let (fingerprint, coalesce_fingerprint, draft_key) = if task.r#async || dsh_bridge {
             Default::default()
         } else {
             let fingerprint = super::ask_dedup::fingerprint(&task);
@@ -571,7 +572,7 @@ impl RequestRegistry {
             (fingerprint, coalesce, Some(draft))
         };
         let popup_kind = task.popup_kind();
-        let quick_reply = !task.r#async && super::away::is_agent_ask(&task);
+        let quick_reply = !dsh_bridge && !task.r#async && super::away::is_agent_ask(&task);
         // One of the setup wizard's own test questions (`docs/plans/onboarding.md` §4.1).
         let probe = crate::onboarding::probe::parse_probe_id(task.native_request_id.as_deref());
         let is_note = super::server_impl::notes::is_note(task.native_request_id.as_deref());
@@ -606,6 +607,13 @@ impl RequestRegistry {
         );
         if let Some(original) = restored.as_ref().and_then(|show| show.interaction.ask()) {
             request = original.clone();
+        }
+        // The saved task is authoritative on restoration, even if presentation metadata differs.
+        request.dsh_bridge = dsh_bridge;
+        if dsh_bridge {
+            request.quick_reply = false;
+            request.quick_replies.clear();
+            request.annotatable = false;
         }
         request.recovery = recovery;
 

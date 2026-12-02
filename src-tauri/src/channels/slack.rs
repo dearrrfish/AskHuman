@@ -259,8 +259,14 @@ impl MessagingChannel for SlackSession {
         {
             return QuestionOutcome::Interrupted;
         }
+        if ctx.is_dsh() && !dsh_card_fits(ctx, title) {
+            return QuestionOutcome::Lost;
+        }
         let notify = fallback_notify(title, ctx);
         if let Some(answer) = saved.answer.take() {
+            if ctx.validate_dsh_answer(&answer).is_err() {
+                return QuestionOutcome::Lost;
+            }
             if let Some(id) = &saved.message_id {
                 let card = finalized_question(
                     ctx,
@@ -300,6 +306,9 @@ impl MessagingChannel for SlackSession {
                     }
                     Err(error) => {
                         eprintln!("[slack] card delivery failed: {error}");
+                        if ctx.is_dsh() {
+                            return QuestionOutcome::Lost;
+                        }
                         let _ = ctx.save("slack", &serde_json::json!({"textMode": true}));
                         return ask_question_text(client, events, dm, &user_id, ctx, preempt).await;
                     }
@@ -313,7 +322,9 @@ impl MessagingChannel for SlackSession {
             .into_iter()
             .map(|pending| start_attachment_download(client, pending, &attachments, ctx.lang))
             .collect::<Vec<_>>();
-        let mut submission = saved.submission;
+        let mut submission = saved
+            .submission
+            .filter(|answer| ctx.validate_dsh_answer(answer).is_ok());
         let mut finalized = false;
         while submission.is_none() {
             let event = if preempt.is_handoff() {
@@ -352,11 +363,17 @@ impl MessagingChannel for SlackSession {
                                 &user_id,
                             )
                         {
-                            selected_single = Some(selection.index);
+                            selected_single = (selected_single != Some(selection.index)
+                                || !ctx.is_dsh())
+                            .then_some(selection.index);
+                            let selected = selected_single
+                                .map(|index| ctx.options[index].text.as_str())
+                                .into_iter()
+                                .collect::<Vec<_>>();
                             let _ = ctx.save(
                                 "slack",
                                 &serde_json::json!({
-                                    "selectedOptions": [ctx.options[selection.index].text],
+                                    "selectedOptions": selected,
                                     "input": selection.user_input.as_deref().unwrap_or(""),
                                 }),
                             );
@@ -389,6 +406,10 @@ impl MessagingChannel for SlackSession {
                         continue;
                     }
                     let answer = ctx.submitted_answer(reply.selected_options, reply.user_input);
+                    if let Err(error) = ctx.validate_dsh_answer(&answer) {
+                        let _ = client.post_text(dm, error).await;
+                        continue;
+                    }
                     if !ctx
                         .commit_response(
                             "slack",
@@ -415,7 +436,12 @@ impl MessagingChannel for SlackSession {
                     if event_user(&event) != user_id {
                         continue;
                     }
-                    if ack_kind(&event).is_some() {
+                    let kind = ack_kind(&event);
+                    if ctx.is_dsh() && kind.is_some() {
+                        let _ = client.post_text(dm, ctx.dsh_attachment_error()).await;
+                        continue;
+                    }
+                    if kind.is_some() {
                         let id = event
                             .get("ts")
                             .and_then(Value::as_str)
@@ -442,7 +468,7 @@ impl MessagingChannel for SlackSession {
                         ));
                     }
                     if let Some(reply) = super::conversation::answer_inbound_reply(
-                        ack_kind(&event),
+                        kind,
                         crate::autochannel::AckMode::Card,
                         event.get("text").and_then(Value::as_str).unwrap_or(""),
                         "slack",
@@ -511,6 +537,22 @@ impl MessagingChannel for SlackSession {
         // 丢弃事件源句柄 → 从 Router 注销路由（Daemon 下及时清理，避免陈旧路由堆积）。
         self.events = None;
     }
+}
+
+fn dsh_card_fits(ctx: &QuestionCtx<'_>, title: &str) -> bool {
+    let fits_section =
+        |text: &str| blockkit::mrkdwn_section(text)["text"]["text"].as_str() == Some(text);
+    fits_section(&format!("*{}*", markdown::escape(&format!("❓ {title}"))))
+        && fits_section(ctx.text)
+        && ctx.options.iter().all(|option| {
+            let label = markdown::escape(&option.text);
+            if ctx.single {
+                fits_section(&format!("● {label}"))
+            } else {
+                // Slack limits text in checkbox options to 75 characters.
+                label.chars().count() <= 75
+            }
+        })
 }
 
 fn question_card(
@@ -592,7 +634,8 @@ async fn ask_question_text(
     ctx: &QuestionCtx<'_>,
     preempt: &Preemption,
 ) -> QuestionOutcome {
-    if ctx.note {
+    // The fallback cannot represent the full DSH answer controls.
+    if ctx.note || ctx.is_dsh() {
         return QuestionOutcome::Lost;
     }
     let saved = match ctx.saved::<QuestionProgress>("slack") {

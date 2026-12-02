@@ -12,6 +12,7 @@ export function useSpeech(deps: {
   inputByQ: Ref<string[]>;
   inputRef: ComputedRef<HTMLTextAreaElement | null>;
   autoGrow: (i?: number) => void;
+  onText?: (question: number) => void;
 }) {
   const { t } = useI18n();
   const { targetQuestion, inputByQ, inputRef, autoGrow } = deps;
@@ -167,6 +168,7 @@ export function useSpeech(deps: {
     v = v.slice(0, interimStart) + delta + v.slice(interimStart);
     interimStart += delta.length;
     inputByQ.value[speechTargetQ.value] = v;
+    deps.onText?.(speechTargetQ.value);
     syncCaret();
   }
 
@@ -180,6 +182,7 @@ export function useSpeech(deps: {
     v = v.slice(0, interimStart) + text + v.slice(interimStart + interimLen);
     interimLen = text.length;
     inputByQ.value[speechTargetQ.value] = v;
+    deps.onText?.(speechTargetQ.value);
     syncCaret();
   }
 

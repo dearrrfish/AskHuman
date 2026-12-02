@@ -56,6 +56,12 @@ pub(super) fn agents_snapshot_for_console(state: &Arc<ServerState>) -> serde_jso
     snap
 }
 
+pub(super) fn dsh_profiles(state: &ServerState) -> Vec<crate::dsh_bridge::presence::ProfileStatus> {
+    state
+        .dsh_presence
+        .snapshot(state.recovery.is_some() && !state.draining.load(Ordering::SeqCst))
+}
+
 /// 向所有状态窗口推送一次 agent 全量快照（顺带剔除已断开的发送端）。
 /// agent 忙闲变化也影响菜单栏状态，故顺带刷新 TrayState。
 pub(super) fn broadcast_agents_state(state: &Arc<ServerState>) {
@@ -63,6 +69,7 @@ pub(super) fn broadcast_agents_state(state: &Arc<ServerState>) {
     if has_agent_subs(state) {
         let msg = ServerMsg::AgentsState {
             agents: agents_snapshot_for_console(state),
+            dsh_profiles: dsh_profiles(state),
             away: away_for_frame(state),
         };
         if let Ok(mut subs) = state.agent_subs.lock() {
@@ -91,6 +98,7 @@ pub(super) async fn handle_agents_sub(mut reader: Reader, w: Writer, state: &Arc
     }
     let _ = tx.send(ServerMsg::AgentsState {
         agents: agents_snapshot_for_console(state),
+        dsh_profiles: dsh_profiles(state),
         away: away_for_frame(state),
     });
 
@@ -180,6 +188,7 @@ pub(super) fn build_tray_state(state: &Arc<ServerState>) -> ServerMsg {
         pending: u.pending,
         pending_requests: state.registry.pending_infos(),
         agents,
+        dsh_profiles: dsh_profiles(state),
         channel_issues: channel_issue_infos(),
         away: (!away_picture.is_empty()).then_some(away_picture),
     }

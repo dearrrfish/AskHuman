@@ -91,6 +91,7 @@ pub(super) struct Runtime {
     restoring: AtomicBool,
     initialized: AtomicBool,
     update_running: AtomicBool,
+    dsh_draining: AtomicBool,
     pub committed: AtomicBool,
     transition: tokio::sync::Mutex<()>,
     pub suspending: AtomicBool,
@@ -208,6 +209,7 @@ impl Runtime {
             restoring: AtomicBool::new(true),
             initialized: AtomicBool::new(false),
             update_running: AtomicBool::new(false),
+            dsh_draining: AtomicBool::new(false),
             committed: AtomicBool::new(false),
             transition: tokio::sync::Mutex::new(()),
             suspending: AtomicBool::new(false),
@@ -354,17 +356,31 @@ impl Runtime {
         state: &Arc<ServerState>,
     ) -> Result<watch::Receiver<Option<Event>>> {
         let _submitting = self.submissions.lock().await;
+        let (receiver, created) = self.admit_task(call, task, state)?;
+        if created {
+            wait_started(receiver.clone()).await;
+        }
+        Ok(receiver)
+    }
+
+    fn admit_task(
+        self: &Arc<Self>,
+        call: &Call,
+        task: Task,
+        state: &Arc<ServerState>,
+    ) -> Result<(watch::Receiver<Option<Event>>, bool)> {
         if self.is_restoring() || self.suspending.load(Ordering::SeqCst) {
             anyhow::bail!("daemon update is in progress");
         }
         let hash = format!("{:x}", sha2::Sha256::digest(serde_json::to_vec(&task)?));
         if let Some(resumed) = self.store.resume(call, Some(&hash))? {
-            return self.subscribe(
+            let receiver = self.subscribe(
                 resumed.request_id,
                 resumed.outcome,
                 resumed.cancelled,
                 state,
-            );
+            )?;
+            return Ok((receiver, false));
         }
         if let Task::Ask(task) = &task {
             if let Some(key) = crate::daemon::ask_dedup::session_key(task) {
@@ -381,7 +397,10 @@ impl Runtime {
                     });
                 if let Some(entry) = existing {
                     self.store.attach(&entry.request_id, call, &hash)?;
-                    return self.subscribe(entry.request_id.clone(), None, false, state);
+                    return Ok((
+                        self.subscribe(entry.request_id.clone(), None, false, state)?,
+                        false,
+                    ));
                 }
             }
         }
@@ -393,9 +412,47 @@ impl Runtime {
         };
         self.store.accept(&request, call, &hash)?;
         let worker = self.start(request, false, state);
-        let receiver = worker.events.subscribe();
-        wait_started(receiver.clone()).await;
-        Ok(receiver)
+        Ok((worker.events.subscribe(), true))
+    }
+
+    async fn submit_dsh(
+        self: &Arc<Self>,
+        call: &Call,
+        permit: &crate::dsh_bridge::Permit,
+        ask: &crate::dsh_bridge::Ask,
+        state: &Arc<ServerState>,
+    ) -> Result<Result<watch::Receiver<Option<Event>>, &'static str>> {
+        let _submitting = self.submissions.lock().await;
+        let _admission = self.admit().await;
+        if self.is_restoring()
+            || self.suspending.load(Ordering::SeqCst)
+            || self.dsh_draining.load(Ordering::SeqCst)
+            || state.draining.load(Ordering::SeqCst)
+            || state.closing.load(Ordering::SeqCst)
+        {
+            return Ok(Err("daemonUpdating"));
+        }
+        if call.validate().is_err()
+            || call.daemon_owned
+            || call.legacy
+            || call.birth.is_none()
+            || !crate::daemon::recovery::process_alive(call.pid, call.birth.as_deref())
+        {
+            return Ok(Err("invalidCall"));
+        }
+        let lang = Lang::resolve(&state.config_snapshot().general.language);
+        let task = match ask.task(permit, call.pid, lang) {
+            Ok(task) => task,
+            Err(_) => return Ok(Err("invalidAsk")),
+        };
+        let _permission = match crate::dsh_bridge::Permissions::local().admit(permit) {
+            Ok(Some(lock)) => lock,
+            Ok(None) => return Ok(Err("profileDisabled")),
+            Err(_) => return Ok(Err("profileUnavailable")),
+        };
+        // All explicitly rejected cases above precede the first possible durable write.
+        let (receiver, _) = self.admit_task(call, Task::Ask(Box::new(task)), state)?;
+        Ok(Ok(receiver))
     }
 
     fn subscribe(
@@ -574,8 +631,22 @@ impl Runtime {
         }
         for call in self.store.process_calls()? {
             if !crate::daemon::recovery::process_alive(call.pid, call.birth.as_deref()) {
-                if let Some(id) = self.store.cancel_absent_call(&call.id)? {
+                if let Some(id) = self.store.cancel_client_call(&call.id)? {
                     self.stop_waiter(&id);
+                }
+            }
+        }
+        let pending = self.store.pending_dsh()?;
+        if !pending.is_empty() {
+            // A revoked epoch never becomes current again, even after rapid re-enablement.
+            let active = crate::dsh_bridge::Permissions::local()
+                .active_epochs()
+                .unwrap_or_default();
+            for (call_id, origin) in pending {
+                if !active.contains(&(origin.binding_id, origin.epoch)) {
+                    if let Some(id) = self.store.cancel_client_call(&call_id)? {
+                        self.stop_waiter(&id);
+                    }
                 }
             }
         }
@@ -606,7 +677,7 @@ async fn send(writer: &mut Writer, event: Event) -> std::io::Result<()> {
     .await
 }
 
-async fn save_outcome(context: &RequestContext, outcome: Outcome) -> Outcome {
+pub(super) async fn save_outcome(context: &RequestContext, outcome: Outcome) -> Outcome {
     loop {
         match context.store.finish(&context.id, &outcome) {
             Ok(()) => return outcome,
@@ -738,8 +809,41 @@ pub(super) async fn handle(
             return;
         }
         ClientOperation::Submit { call, task } => {
+            if matches!(&task, Task::Ask(task) if task.claims_dsh_origin()) {
+                let _ = send(&mut writer, Event::Unavailable).await;
+                return;
+            }
             let subscribed = runtime.submit(&call, task, state).await;
             (call, subscribed)
+        }
+        ClientOperation::DshSubmit { call, permit, ask } => {
+            match runtime.submit_dsh(&call, &permit, &ask, state).await {
+                Ok(Ok(receiver)) => {
+                    if send(
+                        &mut writer,
+                        Event::Accepted {
+                            request_id: call.id.clone(),
+                        },
+                    )
+                    .await
+                    .is_err()
+                    {
+                        return;
+                    }
+                    (call, Ok(receiver))
+                }
+                Ok(Err(reason)) => {
+                    let _ = send(
+                        &mut writer,
+                        Event::DshRejected {
+                            reason: reason.into(),
+                        },
+                    )
+                    .await;
+                    return;
+                }
+                Err(error) => (call, Err(error)),
+            }
         }
         ClientOperation::Resume { call } => {
             let subscribed = runtime.store.resume(&call, None).and_then(|resumed| {
@@ -825,6 +929,7 @@ pub(super) fn begin(state: &Arc<ServerState>) {
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
+        runtime.dsh_draining.store(false, Ordering::SeqCst);
         runtime.update_running.store(false, Ordering::SeqCst);
     });
 }
@@ -921,6 +1026,14 @@ impl Runtime {
         }
         let admission =
             tokio::time::timeout(Duration::from_secs(15), self.close_admission()).await?;
+        let supports_dsh = capabilities["dshBridgeVersion"] == crate::dsh_bridge::VERSION;
+        let was_dsh_draining = self.dsh_draining.swap(!supports_dsh, Ordering::SeqCst);
+        if !supports_dsh && !self.store.pending_dsh()?.is_empty() {
+            if !was_dsh_draining {
+                log("waiting for active DSH requests before replacing the daemon with one without bridge support");
+            }
+            return Ok(false);
+        }
         if !self.supported_requests(state)?
             || *state.exit_intent.lock().unwrap() != super::super::handoff::Intent::ReplaceOwnBinary
         {

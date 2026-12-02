@@ -4030,6 +4030,21 @@ fn agent_mode_status_sync(agent: &str) -> Result<AgentModeStatus, String> {
 }
 
 #[tauri::command]
+pub(crate) async fn dsh_settings_status(
+    profile_dir: Option<String>,
+) -> Result<crate::dsh_bridge::settings::Snapshot, String> {
+    crate::dsh_bridge::settings::status(profile_dir).await
+}
+
+#[tauri::command]
+pub(crate) async fn dsh_settings_set_authorized(
+    profile_dir: String,
+    authorized: bool,
+) -> Result<crate::dsh_bridge::settings::Profile, String> {
+    crate::dsh_bridge::settings::set_authorized(profile_dir, authorized).await
+}
+
+#[tauri::command]
 pub async fn agent_profile_add(
     app: tauri::AppHandle,
     agent: String,

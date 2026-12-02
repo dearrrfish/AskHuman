@@ -75,18 +75,18 @@ impl Drop for CancelOnDrop {
     }
 }
 
-async fn write_operation(
+pub(super) fn operation_message(operation: ClientOperation) -> std::io::Result<ClientMsg> {
+    Ok(ClientMsg::Recover {
+        version: VERSION,
+        operation: serde_json::to_value(operation)?,
+    })
+}
+
+pub(super) async fn write_operation(
     writer: &mut OwnedWriteHalf,
     operation: ClientOperation,
 ) -> std::io::Result<()> {
-    ipc::write_msg(
-        writer,
-        &ClientMsg::Recover {
-            version: VERSION,
-            operation: serde_json::to_value(operation)?,
-        },
-    )
-    .await
+    ipc::write_msg(writer, &operation_message(operation)?).await
 }
 
 /// What one Status probe says about the daemon.
@@ -279,7 +279,9 @@ async fn run_call(
                                         }
                                         return outcome;
                                     }
-                                    Ok(Event::Unavailable) | Err(_) => break,
+                                    Ok(Event::Unavailable | Event::DshRejected { .. }) | Err(_) => {
+                                        break
+                                    }
                                     Ok(
                                         Event::Updated | Event::Updating | Event::PopupLease { .. },
                                     ) => {}

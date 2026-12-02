@@ -1,0 +1,50 @@
+# AskHuman for DeepSeek Harness
+
+AskHuman can answer eligible `ask_user_question` requests from the desktop popup or a configured channel. Answers return to the DSH tool call that asked the question. AskHuman can also ask whether to continue when a root agent is about to finish its turn. Both features start off. The preview targets DSH Web Standard `0.2.2-rc.5` with DSH and AskHuman running on the same machine and OS account, and requires an AskHuman build that includes the DSH bridge.
+
+## Set up
+
+1. In the Web sidebar, open **Plugins → Add plugin**. Enter the absolute path to this directory (or to a packed tarball) and select **Install**, then **Enable now** if offered. Selecting the bundle makes its row available for configuration.
+2. In **AskHuman → Settings → Agents → DeepSeek Harness**, select the target profile, check its status, and click **Grant access**. If it is absent from the list, enter its absolute directory. `printf '%s\n' "$DSH_PROFILE_DIR"` in the target profile's shell prints that directory. The CLI equivalent is `AskHuman dsh enable --profile-dir <absolute-directory>`.
+3. In **DSH Web → Plugins → AskHuman → Configuration**, set **executable** to the absolute path of the installed AskHuman binary and turn on **enabled** to route questions. Set **sessionIds** to a list containing the target ID to start with one session. Omit the field for all eligible sessions, or save an empty list for zero sessions. **confirmStop** is optional and defaults to off. Plugin activation and question routing are separate controls.
+4. Ask a regular blocking question from an eligible session. Stop the turn in DSH to withdraw the pending AskHuman card. Use **Check status** in AskHuman Settings to see authorization, Host connection, and takeover availability. The tray and Agent Console show read-only session status for authorized profiles. A connected profile can report sessions while question routing is off.
+
+Timed questions, approvals, plan reviews and unsupported batches follow the native DSH flow. Eligible batches contain up to 12 questions with up to 12 options each and use one selection mode. A reply can include selections and up to 8 KiB of plain text across the batch. Attachments, passage notes and todo actions are not available for these questions.
+
+Channel limits apply to the card itself:
+
+- Telegram cards are limited to 4,096 characters. Text that starts with `/` is treated as a bot command, so send it without the leading slash or use the card buttons.
+- Slack refuses a card whose question section would exceed 2,900 characters, and its checkbox labels are limited to 75 characters. That surface is skipped rather than showing truncated content.
+- Feishu and DingTalk trim surrounding whitespace from custom text.
+
+Enable routing only while the AskHuman desktop popup or a configured channel is available. After AskHuman accepts a question it owns delivery; if no surface can answer, the tool reports `ASKHUMAN_UNAVAILABLE` and DSH does not show a second native card. If AskHuman sends an automatic reply while you are away or muted, the tool reports a paused question. An uncertain delivery after submission returns a tool error to prevent two answer cards for the same request.
+
+## Confirm turn completion
+
+Set `confirmStop: true` with `enabled: true` for the same `sessionIds` scope. When an eligible root agent reaches a natural stop, AskHuman sends a card with an excerpt of its latest response to the configured channels. Select **Continue conversation** to ask the agent to keep working on the current task, or send a text reply to give a specific instruction. Both continue in the same turn, and the next natural stop can ask again. **End conversation** or **Skip** lets the turn close. On Telegram, tap **Submit** after selecting an option or replying with text. The question and option labels follow the Harness Host locale, while channel controls such as **Submit** follow the AskHuman language setting.
+
+Queued Harness input and armed goals take precedence. A new Harness message, manual Stop, or unloading the plugin withdraws a waiting card. With an automatic reply, no available delivery, or 24 hours without a reply, the turn closes on its own. Model errors, token truncation, delegated sessions and tool-driven turn conclusions do not ask for confirmation. The card uses the existing DSH bridge and supports its text and selection actions. Set `confirmStop: false` to turn off completion confirmation alone.
+
+## Turn off
+
+Switch off AskHuman in **Plugins** to disconnect the Host and cancel pending bridge requests. To remove the profile from Watch and disallow question routing, click **Revoke access** in AskHuman Settings or run `AskHuman dsh disable --profile-dir <absolute-directory>`. AskHuman retains reply history.
+
+## 中文设置
+
+1. 在 DSH Web 侧边栏打开 **插件 → 添加插件**，输入本目录（或打包后的 tarball）的绝对路径，安装并启用插件包。此时默认仍由 DSH 接收问题。
+2. 在 **AskHuman → 设置 → Agents → DeepSeek Harness** 选择目标 profile，查看状态并点击 **授予访问权限**。列表未找到时可填写绝对路径。在目标 profile 的 DSH shell 工具调用中执行 `printf '%s\n' "$DSH_PROFILE_DIR"` 可查看该路径。也可用 `AskHuman dsh enable --profile-dir <绝对目录>` 授权。
+3. 在 **DSH Web → 插件 → AskHuman → 配置** 中填写 `executable`（已安装 AskHuman 的绝对路径）并打开 `enabled`。可先将 `sessionIds` 限定为一个会话。省略该字段时覆盖符合条件的会话，空数组覆盖零会话。配置生效后，从该会话发起一次普通阻塞问答。「查看状态」会分别显示本机授权、Host 连接与问答接管能力。托盘和 Agent 控制台可以只读查看已授权 profile 内的会话状态。
+4. 设置 `confirmStop: true` 可启用结束确认，沿用 `enabled` 和 `sessionIds` 的作用范围。主 Agent 自然结束前，AskHuman 会把最后回复的摘录和确认卡发到已配置的渠道。选择「继续对话」或直接回复后续指令会在原回合继续，下次自然结束时可再次确认。选择「结束对话」或「跳过」即可关闭回合。在 Telegram 上，选择选项或回复文字后，还需点击「提交」。题面和选项使用 Harness Host 的区域设置，「提交」等渠道按钮使用 AskHuman 的语言设置。
+5. 已排队的 DSH 消息和已激活的 Goal 优先。等待期间发来新的 DSH 消息、点击停止或停用插件会撤回确认卡。离开或静音自动回复、没有可投递渠道、24 小时未回复时会放行。模型错误、输出截断、子 Agent 和工具主动结束的回合不发确认卡。设置 `confirmStop: false` 可单独关闭结束确认。在 **插件** 中关闭插件包后，可用 `dsh disable --profile-dir` 撤销本机登记。AskHuman 保留答复历史。
+
+定时问题、权限审批、计划审阅和无法完整转接的题目继续由 DSH 处理。可转接的批次最多 12 题、每题最多 12 个选项，整批使用同一种选择模式；答复可含选项和最多 8 KiB 纯文本。附件、段落附注和待办动作不可用。Telegram 卡片上限 4,096 字符，以 `/` 开头的文字会被当作命令；Slack 的题目区超过 2,900 字符或复选标签超过 75 字符时跳过该渠道，不显示截断内容；飞书和钉钉会去掉自定义文本首尾空白。启用前请确认 AskHuman 桌面弹窗或已配置的渠道可用：AskHuman 接受问题后由它负责投递，若没有任何答题面，工具会返回 `ASKHUMAN_UNAVAILABLE`，DSH 不会再显示第二张原生卡。离开或静音期间，AskHuman 的自动回复会让工具报告问题已暂停。提交后无法确认投递状态时，工具会返回错误，避免同一个请求产生两张答题卡。
+
+## Verified scope
+
+The integration is verified on Linux with DSH Web Standard `0.2.2-rc.5`, an isolated profile and a private AskHuman daemon. The packed bundle installs, enables, disables and survives a Host restart; a real installed Cordis Host routes eligible questions and preserves the tool call, question IDs, labels, custom text and skipped questions. Read-only Watch reports running, waiting and idle sessions, hides them when local authorization is revoked, disconnects on plugin unload, and recovers after a compatible daemon replacement. A private Sway session verified the native tray submenu, Agent Console list and Settings card load; native pointer-driven grant/revoke was unavailable, so those interactions are covered by component tests and a rendered browser check.
+
+The end-to-end fixture uses a loopback Telegram Bot API, not a real remote bot. A real browser session on NixOS Wayland used the native Web card with routing off and returned a desktop popup answer with routing on. Clicking Stop in the browser withdrew a pending desktop popup and recorded `ASK_ABORTED`. A dedicated live Telegram bot passed answer delivery and card withdrawal on browser Stop. The desktop natural-Stop confirmation card, a fresh live Telegram run for Beta, hosted CI and non-Linux platforms remain unverified.
+
+## Local verification
+
+From the repository root, run `node --test integrations/dsh/test/*.test.mjs`, `node --expose-internals scripts/dsh-bridge-smoke.mjs --askhuman <installed-AskHuman> --dsh-install "$DSH_INSTALL_DIR"`, and `npm pack --dry-run ./integrations/dsh`.

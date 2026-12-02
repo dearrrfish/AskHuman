@@ -1562,6 +1562,11 @@ pub fn tr(lang: Lang, key: &'static str) -> &'static str {
             "工作中 {w} · 空闲 {i}",
         ),
         "tray.agentOpenConsole" => pick(lang, "View in Console", "在控制台查看"),
+        "tray.dshConnected" => pick(lang, "Connected", "已连接"),
+        "tray.dshDisconnected" => pick(lang, "Disconnected", "未连接"),
+        "tray.dshRunning" => pick(lang, "Running", "运行中"),
+        "tray.dshWaiting" => pick(lang, "Waiting for input", "等待输入"),
+        "tray.dshIdle" => pick(lang, "Idle", "空闲"),
         "tray.agentFork" => pick(lang, "Fork session", "Fork 会话"),
         "tray.agentSendMessage" => pick(lang, "Send Message…", "发送消息…"),
         "tray.agentSendMessagePending" => pick(

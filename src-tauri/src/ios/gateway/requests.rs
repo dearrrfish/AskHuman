@@ -1272,6 +1272,8 @@ impl Actor {
             },
             _ => return Err(("invalid", Some("unknown action".into()))),
         };
+        ask.validate_dsh_answer(&result, directive.is_some())
+            .map_err(|reason| ("invalid", Some(reason.to_owned())))?;
         let route_note = ask.r#async && result.action == ChannelAction::Send;
         if route_note {
             if let Some(winner) = sink.winner() {
@@ -1322,6 +1324,9 @@ impl Actor {
         let ids = &submit.todo_ids;
         if ids.is_empty() {
             return Ok(Vec::new());
+        }
+        if ask.dsh_bridge {
+            return Err("This DSH question does not accept todo selections.".into());
         }
         if ask.select_only {
             return Err("this question accepts only the listed options".into());
@@ -1392,6 +1397,9 @@ impl Actor {
                 }
             }
             let has_attachments = !item.images.is_empty() || !item.files.is_empty();
+            if ask.dsh_bridge && has_attachments {
+                return Err("This DSH question does not accept attachments.".into());
+            }
             if ask.select_only && !ask.r#async && (text.is_some() || has_attachments) {
                 return Err("this question accepts only the listed options".into());
             }

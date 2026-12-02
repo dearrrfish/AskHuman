@@ -281,6 +281,9 @@ impl MessagingChannel for DingTalkSession {
             return QuestionOutcome::Interrupted;
         }
         if let Some(answer) = saved.answer.take() {
+            if ctx.validate_dsh_answer(&answer).is_err() {
+                return QuestionOutcome::Lost;
+            }
             if let Some(id) = &saved.message_id {
                 finalize_card(client, id, submitted_label(ctx), ctx.note).await;
             }
@@ -321,6 +324,9 @@ impl MessagingChannel for DingTalkSession {
             {
                 eprintln!("[dingding] card delivery failed: {error}");
                 events.clear_active(Some(&out_track_id), "");
+                if ctx.is_dsh() {
+                    return QuestionOutcome::Lost;
+                }
                 let _ = ctx.save("dingding", &json!({"textMode": true}));
                 return ask_question_text(client, events, &user_id, ctx, preempt).await;
             }
@@ -337,7 +343,9 @@ impl MessagingChannel for DingTalkSession {
             .into_iter()
             .map(|pending| start_attachment_download(client, pending, &attachments, ctx.lang))
             .collect::<Vec<_>>();
-        let mut submission = saved.submission;
+        let mut submission = saved
+            .submission
+            .filter(|answer| ctx.validate_dsh_answer(answer).is_ok());
         while submission.is_none() {
             let event = if preempt.is_handoff() {
                 match events.try_recv() {
@@ -362,7 +370,15 @@ impl MessagingChannel for DingTalkSession {
             };
             match event {
                 DdInbound::Card { data, ack } => {
-                    if let Some(answer) = card_answer(ctx, &data, &out_track_id, &user_id) {
+                    if let Some(candidate) = card_answer(ctx, &data, &out_track_id, &user_id) {
+                        let answer = match candidate {
+                            Ok(answer) => answer,
+                            Err(error) => {
+                                let _ = ack.send(json!({}));
+                                let _ = client.send_oto_text(error).await;
+                                continue;
+                            }
+                        };
                         if !ctx
                             .commit_response("dingding", &json!({"submission": answer}), preempt)
                             .await
@@ -385,7 +401,12 @@ impl MessagingChannel for DingTalkSession {
                     if !bot_message_belongs(&data, &user_id) {
                         continue;
                     }
-                    if ack_kind(&data).is_some() {
+                    let kind = ack_kind(&data);
+                    if ctx.is_dsh() && kind.is_some() {
+                        let _ = client.send_oto_text(ctx.dsh_attachment_error()).await;
+                        continue;
+                    }
+                    if kind.is_some() {
                         let id = data
                             .get("msgId")
                             .and_then(Value::as_str)
@@ -412,7 +433,7 @@ impl MessagingChannel for DingTalkSession {
                         ));
                     }
                     if let Some(reply) = super::conversation::answer_inbound_reply(
-                        ack_kind(&data),
+                        kind,
                         crate::autochannel::AckMode::Card,
                         &bot_text(&data),
                         "dingding",
@@ -470,10 +491,22 @@ impl MessagingChannel for DingTalkSession {
 }
 
 fn question_parameters(ctx: &QuestionCtx<'_>, title: &str) -> Value {
+    use std::borrow::Cow;
+
+    let (text, options) = if ctx.is_dsh() {
+        let escape = crate::msg_card::escape_markdown;
+        let mut options = ctx.options.to_vec();
+        for option in &mut options {
+            option.text = escape(&option.text);
+        }
+        (Cow::Owned(escape(ctx.text)), Cow::Owned(options))
+    } else {
+        (Cow::Borrowed(ctx.text), Cow::Borrowed(ctx.options))
+    };
     card::build_card_param_map_with_todo(
         title,
-        ctx.text,
-        ctx.options,
+        &text,
+        &options,
         ctx.single,
         ctx.select_only,
         i18n::tr(ctx.lang, "channel.dingtalkRecommended"),
@@ -487,22 +520,31 @@ fn card_answer(
     data: &Value,
     id: &str,
     user: &str,
-) -> Option<QuestionAnswer> {
+) -> Option<Result<QuestionAnswer, &'static str>> {
     if ctx.note {
         let (track, option) = select::parse_select_action(data)?;
         return (track == id
             && data["userId"].as_str() == Some(user)
             && option == select::NOTE_OPTION_ID)
-            .then(|| ctx.note_answer());
+            .then(|| Ok(ctx.note_answer()));
     }
     let reply = card::parse_card_submit(data)?;
     if reply.out_track_id != id || reply.user_id != user {
         return None;
     }
-    Some(ctx.submitted_answer(
+    if ctx.is_dsh()
+        && reply
+            .selected_indices
+            .iter()
+            .any(|&index| index >= ctx.options.len())
+    {
+        return Some(Err("Choose from the listed options."));
+    }
+    let answer = ctx.submitted_answer(
         restore_selected(reply.selected_indices, ctx.options),
         reply.user_input,
-    ))
+    );
+    Some(ctx.validate_dsh_answer(&answer).map(|()| answer))
 }
 
 fn submitted_label<'a>(ctx: &'a QuestionCtx<'_>) -> &'a str {
@@ -559,7 +601,8 @@ async fn ask_question_text(
     ctx: &QuestionCtx<'_>,
     preempt: &Preemption,
 ) -> QuestionOutcome {
-    if ctx.note {
+    // The fallback cannot represent the full DSH answer controls.
+    if ctx.note || ctx.is_dsh() {
         return QuestionOutcome::Lost;
     }
     let saved = match ctx.saved::<QuestionProgress>("dingding") {
@@ -1033,7 +1076,7 @@ pub(super) fn register_card(events: &RoutedDd, ctx: &QuestionCtx<'_>, card: &str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::OptionItem;
+    use crate::models::{AskRequest, OptionItem};
 
     #[test]
     fn restore_selected_maps_indices_to_text() {
@@ -1054,6 +1097,41 @@ mod tests {
             restore_selected(vec![0, 5], &options),
             vec!["A".to_string()]
         );
+    }
+
+    #[test]
+    fn dsh_bridge_rejects_invalid_selection_before_confirming_a_card() {
+        let mut ask = AskRequest::new(
+            MessagePrompt::default(),
+            vec![crate::models::Question::new(
+                "Question".into(),
+                vec![OptionItem::new("A", false)],
+            )],
+            false,
+        );
+        ask.dsh_bridge = true;
+        ask.single = true;
+        let ctx = super::super::conversation::dsh_presentation_fixture(&ask, &[]);
+        let mut data = json!({
+            "outTrackId": "question",
+            "userId": "human",
+            "value": { "cardPrivateData": {
+                "actionIds": ["submit_action"],
+                "params": { "selected_options": [0], "user_input": "both" }
+            } }
+        });
+        assert!(card_answer(&ctx, &data, "question", "human")
+            .unwrap()
+            .is_err());
+        data["value"]["cardPrivateData"]["params"] = json!({ "selected_options": [9] });
+        assert!(card_answer(&ctx, &data, "question", "human")
+            .unwrap()
+            .is_err());
+        data["value"]["cardPrivateData"]["params"] = json!({ "selected_options": [0] });
+        let answer = card_answer(&ctx, &data, "question", "human")
+            .unwrap()
+            .unwrap();
+        assert_eq!(answer.selected_options, ["A"]);
     }
 
     #[test]
@@ -1109,7 +1187,9 @@ mod tests {
                 "userId": "fixture-user",
                 "value": { "cardPrivateData": { "actionIds": ["select"], "params": { "sid": rows[0]["sid"] } } }
             });
-            let answer = card_answer(&ctx, &callback, "note-fixture", "fixture-user").unwrap();
+            let answer = card_answer(&ctx, &callback, "note-fixture", "fixture-user")
+                .unwrap()
+                .unwrap();
             assert_eq!(answer.selected_options, [label]);
             assert!(answer.user_input.is_none());
             assert!(card_answer(&ctx, &callback, "note-other", "fixture-user").is_none());

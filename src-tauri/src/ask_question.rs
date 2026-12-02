@@ -98,6 +98,7 @@ fn run_inner(agent: Option<&str>) -> Option<String> {
         return None;
     }
     let task = crate::ipc::TaskRequest {
+        dsh_origin: None,
         caller_cwd: Some(cwd.clone()),
         native_request_id: None,
         message: MessagePrompt::default(),

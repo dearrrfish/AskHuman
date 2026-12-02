@@ -47,9 +47,13 @@ pub struct AttachmentProgress {
 
 impl AttachmentProgress {
     pub fn new(ctx: &QuestionCtx<'_>, channel: &str, saved: &QuestionProgress) -> Self {
-        // A note cannot collect replies, including attachments saved by an older daemon.
+        // Notes and DSH questions cannot collect reply attachments, even during recovery.
         let empty = QuestionProgress::default();
-        let saved = if ctx.note { &empty } else { saved };
+        let saved = if ctx.note || ctx.is_dsh() {
+            &empty
+        } else {
+            saved
+        };
         Self {
             images: Arc::new(std::sync::Mutex::new(saved.images.clone())),
             files: Arc::new(std::sync::Mutex::new(saved.files.clone())),
@@ -155,13 +159,40 @@ pub struct QuestionCtx<'a> {
     pub single: bool,
     /// Notes use the sole fallback option as an acknowledgement.
     pub note: bool,
+    pub(super) dsh: Option<DshAnswerContext<'a>>,
     /// 0-based question index; the header already carries the total question count.
     pub index: usize,
     /// 当前界面语言（渠道据此本地化发给用户的提示/按钮）。
     pub lang: Lang,
 }
 
+pub(super) struct DshAnswerContext<'a> {
+    request: &'a AskRequest,
+    previous: &'a [QuestionAnswer],
+}
+
 impl QuestionCtx<'_> {
+    pub(super) fn is_dsh(&self) -> bool {
+        self.dsh.is_some()
+    }
+
+    pub(super) fn validate_dsh_answer(&self, answer: &QuestionAnswer) -> Result<(), &'static str> {
+        if let Some(dsh) = &self.dsh {
+            let mut answers = dsh.previous.to_vec();
+            answers.push(answer.clone());
+            dsh.request
+                .validate_dsh_answer(&im_result("", answers), false)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn dsh_attachment_error(&self) -> &'static str {
+        match self.lang {
+            Lang::En => "This DSH question accepts only options and plain text.",
+            Lang::Zh => "这个 DSH 问题只接受选项和纯文本。",
+        }
+    }
+
     /// An empty sender registers only the card's button callbacks on the IM router.
     pub(super) fn loose_message_sender<'a>(&self, sender: &'a str) -> &'a str {
         if self.note {
@@ -428,12 +459,17 @@ pub async fn run_conversation(
         }
     };
     let n = request.questions.len();
-    if progress.answers.len() > n {
+    if progress.answers.len() > n
+        || (request.dsh_bridge
+            && request
+                .validate_dsh_answer(&im_result(channel.id(), progress.answers.clone()), false)
+                .is_err())
+    {
         surface_lost(channel, &sink).await;
         return;
     }
     let has_message = !request.message.text.trim().is_empty() || !request.message.files.is_empty();
-    let lang = if request.r#async {
+    let lang = if request.r#async || request.dsh_bridge {
         sink.request_lang()
     } else {
         Lang::current()
@@ -443,7 +479,7 @@ pub async fn run_conversation(
         sink.notify_finalized();
         return;
     }
-    if (n != 1 || has_message) && !progress.message_attempted {
+    if (has_message || (n != 1 && !request.dsh_bridge)) && !progress.message_attempted {
         let header = origin.source_title(lang, "channel.messageFrom");
         channel
             .send_message_prompt(&request.message, request.is_markdown, &header, lang)
@@ -476,12 +512,20 @@ pub async fn run_conversation(
             select_only: request.select_only,
             single: request.single,
             note: request.r#async,
+            dsh: request.dsh_bridge.then_some(DshAnswerContext {
+                request,
+                previous: &progress.answers,
+            }),
             index,
             lang,
         };
         match channel.ask_question(&ctx, &preempt).await {
             QuestionOutcome::Answered(answer) => {
                 let answer = if ctx.note { ctx.note_answer() } else { answer };
+                if ctx.validate_dsh_answer(&answer).is_err() {
+                    surface_lost(channel, &sink).await;
+                    return;
+                }
                 progress.answers.push(answer);
                 save_progress(request, &key, &progress);
             }
@@ -496,15 +540,12 @@ pub async fn run_conversation(
             }
         }
     }
-    let source_channel_id = channel.id().to_string();
+    let result = im_result(channel.id(), progress.answers);
+    if request.validate_dsh_answer(&result, false).is_err() {
+        surface_lost(channel, &sink).await;
+        return;
+    }
     channel.close().await;
-    let result = ChannelResult {
-        action: ChannelAction::Send,
-        answers: progress.answers,
-        source_channel_id,
-        annotations: Vec::new(),
-        interjections: Vec::new(),
-    };
     loop {
         if sink.try_submit(result.clone())
             || request.recovery.is_none()
@@ -515,6 +556,16 @@ pub async fn run_conversation(
         }
         eprintln!("askhuman: waiting to retain the completed IM answer");
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+fn im_result(channel: &str, answers: Vec<QuestionAnswer>) -> ChannelResult {
+    ChannelResult {
+        action: ChannelAction::Send,
+        answers,
+        source_channel_id: channel.to_string(),
+        annotations: Vec::new(),
+        interjections: Vec::new(),
     }
 }
 
@@ -549,14 +600,65 @@ pub(super) fn presentation_fixture<'a>(
         select_only: true,
         single: true,
         note: false,
+        dsh: None,
         index: 0,
         lang: Lang::En,
     }
 }
 
 #[cfg(test)]
+pub(super) fn dsh_presentation_fixture<'a>(
+    request: &'a AskRequest,
+    previous: &'a [QuestionAnswer],
+) -> QuestionCtx<'a> {
+    let question = &request.questions[previous.len()];
+    QuestionCtx {
+        select_only: false,
+        single: request.single,
+        dsh: Some(DshAnswerContext { request, previous }),
+        index: previous.len(),
+        ..presentation_fixture(&question.message, &question.predefined_options)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::Question;
+
+    #[test]
+    fn dsh_bridge_precommit_uses_the_batch_budget_and_ignores_saved_attachments() {
+        let mut ask = AskRequest::new(
+            MessagePrompt::default(),
+            vec![Question::new("Question".into(), vec![]); 2],
+            false,
+        );
+        ask.dsh_bridge = true;
+        let previous = [QuestionAnswer {
+            user_input: Some("界".repeat(2730)), // 8,190 bytes of the 8 KiB batch budget.
+            ..Default::default()
+        }];
+        let ctx = dsh_presentation_fixture(&ask, &previous);
+        assert!(ctx
+            .validate_dsh_answer(&ctx.submitted_answer(vec![], Some("界".into())))
+            .is_err());
+        assert!(ctx
+            .validate_dsh_answer(&ctx.submitted_answer(vec![], Some("é".into())))
+            .is_ok());
+        let saved = QuestionProgress {
+            files: vec!["fixture.txt".into()],
+            pending_attachments: vec![PendingAttachment {
+                id: "fixture".into(),
+                event: serde_json::Value::Null,
+            }],
+            ..Default::default()
+        };
+        let attachments = AttachmentProgress::new(&ctx, "feishu", &saved);
+        assert!(attachments.pending().is_empty());
+        let mut answer = QuestionAnswer::default();
+        attachments.fill(&mut answer);
+        assert!(answer.files.is_empty());
+    }
 
     #[tokio::test]
     async fn a_note_uses_the_request_language_and_keeps_its_message_attachments() {

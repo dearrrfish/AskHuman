@@ -391,6 +391,12 @@ impl Coordinator {
             return false;
         }
         let request = { self.inner.lock().unwrap().request.clone() };
+        if request
+            .validate_dsh_answer(&result, directive.is_some())
+            .is_err()
+        {
+            return false;
+        }
         let persisted = restored_interjection_ids.is_some();
         let operation = if let Some(context) = &request.recovery {
             let Some(operation) = context.operation() else {
@@ -1321,6 +1327,66 @@ mod tests {
         assert!(restored.restore_answer().unwrap());
         let accepted = restored.result.lock().unwrap();
         assert_eq!(accepted.as_ref().unwrap().note_reply, Some(reply));
+    }
+
+    #[tokio::test]
+    async fn concurrent_dsh_channel_answers_commit_and_render_only_the_winner() {
+        use crate::daemon::recovery::{Call, Request, RequestContext, Store, Task};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open(&dir.path().join("recovery.sqlite3")).unwrap());
+        let call = Call::new();
+        let task = serde_json::from_value(serde_json::json!({
+            "message": { "text": "Fixture" }, "questions": [{ "message": "Question" }],
+            "isMarkdown": false, "source": "DeepSeek Harness", "lang": "en"
+        }))
+        .unwrap();
+        let saved = Request {
+            id: call.id.clone(),
+            task: Task::Ask(Box::new(task)),
+            show: None,
+            created_at_ms: 1,
+        };
+        store.accept(&saved, &call, "test-hash").unwrap();
+        let (coordinator, mut output) = observable_coordinator();
+        {
+            let mut inner = coordinator.inner.lock().unwrap();
+            inner.request.dsh_bridge = true;
+            inner.request.recovery =
+                Some(RequestContext::new(store.clone(), saved.id.clone(), false));
+        }
+        let trace = Arc::new(Mutex::new(Vec::new()));
+        *coordinator.trace.lock().unwrap() = Some(trace.clone());
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let race = ["popup", "telegram"].map(|source| {
+            let coordinator = coordinator.clone();
+            let barrier = barrier.clone();
+            tokio::task::spawn_blocking(move || {
+                let mut result = answer_with_notes(ChannelAction::Send, Vec::new());
+                result.source_channel_id = source.into();
+                result.answers = vec![QuestionAnswer {
+                    user_input: Some(format!("answer from {source}")),
+                    ..Default::default()
+                }];
+                barrier.wait();
+                (source, coordinator.try_submit(result))
+            })
+        });
+        let [popup, telegram] = race;
+        let popup = popup.await.unwrap();
+        let telegram = telegram.await.unwrap();
+        assert_ne!(popup.1, telegram.1);
+        let winner = if popup.1 { popup.0 } else { telegram.0 };
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(3), output.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(outcome.stdout.contains(&format!("answer from {winner}")));
+        assert!(output.try_recv().is_err());
+        let decision = store.request(&saved.id).unwrap().unwrap().decision.unwrap();
+        let answer: ChannelResult = serde_json::from_value(decision["answer"].clone()).unwrap();
+        assert_eq!(answer.source_channel_id, winner);
+        assert_eq!(trace.lock().unwrap().as_slice(), ["history"]);
     }
 
     #[test]

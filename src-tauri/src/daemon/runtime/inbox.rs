@@ -385,6 +385,10 @@ pub(super) async fn submit_ask_answer(
     directive: Option<crate::daemon::away::Directive>,
     wake: bool,
 ) -> Result<bool, String> {
+    entry
+        .request()
+        .validate_dsh_answer(&result, directive.is_some())
+        .map_err(str::to_owned)?;
     if !entry.request().r#async || result.action != ChannelAction::Send {
         return Ok(entry
             .coordinator

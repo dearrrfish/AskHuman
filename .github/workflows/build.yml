@@ -57,6 +57,21 @@ jobs:
       - run: npm test
         working-directory: ios/Tools/broker-probe
 
+  dsh-bundle:
+    name: DSH Host unit tests and bundle packaging
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Test the DSH Host plugin
+        run: node --test integrations/dsh/test/*.test.mjs
+      - name: Pack the DSH bundle
+        run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP" ./integrations/dsh
+
   ios-kit:
     name: iOS Swift package (swift test)
     if: github.event_name != 'schedule'
@@ -185,6 +200,29 @@ jobs:
       - name: development remote relay regression (private Unix daemons)
         if: startsWith(matrix.os, 'ubuntu') || matrix.target == 'aarch64-apple-darwin'
         run: node scripts/dev-relay-smoke.mjs src-tauri/target/${{ matrix.target }}/release/AskHuman
+
+      - name: Set up Node for the DSH bridge smoke
+        if: runner.os == 'Linux'
+        uses: actions/setup-node@v6
+        with:
+          # DSH's native module loader is sensitive to the Node binary build.
+          node-version: 24.21.0
+
+      - name: Install pinned DSH Web for the isolated smoke
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          npm install --prefix "$RUNNER_TEMP/dsh" --registry=https://registry.npmjs.org \
+            --ignore-scripts --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5
+          "$RUNNER_TEMP/dsh/node_modules/.bin/dsh" --version
+
+      - name: DSH bridge smoke (private Linux daemon and profiles)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          node --expose-internals scripts/dsh-bridge-smoke.mjs \
+            --askhuman "src-tauri/target/${{ matrix.target }}/release/AskHuman" \
+            --dsh-install "$RUNNER_TEMP/dsh/node_modules/@deepseek-ai/dsh"
 
       - uses: actions/upload-artifact@v6
         with:

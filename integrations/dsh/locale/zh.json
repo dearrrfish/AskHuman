@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AskHuman",
+    "description": "在 AskHuman 桌面弹窗或已配置的渠道中回答 Harness 提问。在配置档的 cordis.patch.yml 中把 enabled 和 confirmStop 都设为 true，可在 Agent 自然结束前选择继续、填写后续指令或结束。安装后请参照说明登记配置档并填写 AskHuman 程序绝对路径，为整个配置档或指定会话启用。定时问题、计划审阅和权限审批仍由 Harness 处理。"
+  }
+}

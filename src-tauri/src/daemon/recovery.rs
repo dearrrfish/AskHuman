@@ -18,7 +18,13 @@ use std::time::Duration;
 pub const VERSION: u32 = 1;
 const SCHEMA_VERSION: u32 = 5;
 pub fn capabilities() -> Value {
-    serde_json::json!({"recovery":VERSION, "minSchema":1, "maxSchema":SCHEMA_VERSION})
+    serde_json::json!({
+        "recovery": VERSION,
+        "minSchema": 1,
+        "maxSchema": SCHEMA_VERSION,
+        "dshBridgeVersion": crate::dsh_bridge::VERSION,
+        "dshWatchVersion": crate::dsh_bridge::presence::VERSION,
+    })
 }
 static DAEMON_GENERATION: AtomicUsize = AtomicUsize::new(0);
 static DAEMON_PROCESS: AtomicBool = AtomicBool::new(false);
@@ -82,7 +88,7 @@ impl Call {
         }
     }
 
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.version != VERSION
             || uuid::Uuid::parse_str(&self.id).is_err()
             || uuid::Uuid::parse_str(&self.secret).is_err()
@@ -149,6 +155,11 @@ pub enum ClientOperation {
         call: Call,
         task: Task,
     },
+    DshSubmit {
+        call: Call,
+        permit: crate::dsh_bridge::Permit,
+        ask: Box<crate::dsh_bridge::Ask>,
+    },
     Resume {
         call: Call,
     },
@@ -173,6 +184,7 @@ pub enum Event {
     Final { outcome: Outcome },
     Updated,
     Unavailable,
+    DshRejected { reason: String },
 }
 
 /// The original presentation is stored so restoration cannot change the question's meaning.
@@ -544,9 +556,16 @@ impl Store {
             "INSERT INTO requests(id,payload,created_at_ms) VALUES(?1,?2,?3)",
             params![request.id, payload, request.created_at_ms],
         )?;
+        // Older daemons treat PID zero as a departed caller and cancel undecided calls before
+        // restoring channels. A DSH-aware daemon reads the real PID from the authenticated task.
+        let caller_pid = if matches!(&request.task, Task::Ask(task) if task.dsh_origin.is_some()) {
+            0
+        } else {
+            call.pid
+        };
         transaction.execute(
             "INSERT INTO calls(id,secret_hash,request_id,task_hash,caller_pid,daemon_owned,legacy,birth) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![call.id, call.secret_hash(), request.id, task_hash, call.pid, call.daemon_owned, call.legacy, call.birth],
+            params![call.id, call.secret_hash(), request.id, task_hash, caller_pid, call.daemon_owned, call.legacy, call.birth],
         )?;
         transaction.commit()?;
         Ok(Resumed {
@@ -596,6 +615,22 @@ impl Store {
             bail!("cannot present an unknown or finished recovery request");
         }
         Ok(())
+    }
+
+    pub(crate) fn pending_dsh(&self) -> Result<Vec<(String, crate::dsh_bridge::Origin)>> {
+        let connection = self.connection.lock().unwrap();
+        let mut statement = connection.prepare(
+            "SELECT id,json_extract(payload, '$.task.task.dshOrigin') FROM requests
+             WHERE outcome IS NULL AND json_extract(payload, '$.task.task.dshOrigin') IS NOT NULL",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (id, origin) = row?;
+            Ok((id, serde_json::from_str(&origin)?))
+        })
+        .collect()
     }
 
     pub fn active_calls(&self, request_id: &str) -> Result<u64> {
@@ -901,7 +936,10 @@ impl Store {
     pub fn process_calls(&self) -> Result<Vec<ProcessCall>> {
         let connection = self.connection.lock().unwrap();
         let mut statement = connection.prepare(
-            "SELECT id,caller_pid,birth FROM calls WHERE cancelled=0 AND delivered=0 AND daemon_owned=0 AND legacy=0",
+            "SELECT c.id, CASE WHEN c.caller_pid=0 AND json_extract(r.payload, '$.task.task.dshOrigin') IS NOT NULL
+                THEN json_extract(r.payload, '$.task.task.callerPid') ELSE c.caller_pid END, c.birth
+             FROM calls c JOIN requests r ON r.id=c.request_id
+             WHERE c.cancelled=0 AND c.delivered=0 AND c.daemon_owned=0 AND c.legacy=0",
         )?;
         let rows = statement.query_map([], |row| {
             Ok(ProcessCall {
@@ -914,8 +952,8 @@ impl Store {
             .map_err(Into::into)
     }
 
-    /// The daemon calls this only after proving the recorded owner process has exited.
-    pub fn cancel_absent_call(&self, id: &str) -> Result<Option<String>> {
+    /// Cancel a recorded, external call after its process exits or its DSH binding is revoked.
+    pub fn cancel_client_call(&self, id: &str) -> Result<Option<String>> {
         let mut connection = self.connection.lock().unwrap();
         let transaction = connection.transaction()?;
         let record: Option<(String, bool, bool)> = transaction
@@ -1153,8 +1191,57 @@ mod tests {
         );
         let mut explicit_false: Value = serde_json::from_str(LEGACY).unwrap();
         explicit_false["task"]["async"] = json!(false);
+        explicit_false["task"]["dshOrigin"] = Value::Null;
         let task: Task = serde_json::from_value(explicit_false).unwrap();
         assert_eq!(serde_json::to_vec(&task).unwrap(), bytes);
+    }
+
+    #[test]
+    fn dsh_bridge_recovery_pid_is_live_for_the_new_reader_and_absent_for_an_old_reader() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("requests.sqlite3")).unwrap();
+        let mut request = make_request();
+        let Task::Ask(ref mut task) = request.task else {
+            unreachable!()
+        };
+        let mut call = Call::new();
+        call.daemon_owned = false;
+        call.birth = process::birth(call.pid);
+        request.id.clone_from(&call.id);
+        task.caller_pid = call.pid;
+        task.dsh_origin = Some(
+            serde_json::from_value(json!({
+                "bindingId": uuid::Uuid::new_v4().to_string(),
+                "epoch": uuid::Uuid::new_v4().to_string(),
+                "digest": "digest",
+            }))
+            .unwrap(),
+        );
+        store.accept(&request, &call, "hash").unwrap();
+        assert_eq!(store.pending_dsh().unwrap().len(), 1);
+        let actual = store.process_calls().unwrap();
+        assert_eq!(actual.len(), 1);
+        assert!(process::alive(actual[0].pid, actual[0].birth.as_deref()));
+        let old_pid: u32 = store
+            .connection
+            .lock()
+            .unwrap()
+            .query_row(
+                "SELECT caller_pid FROM calls WHERE id=?1",
+                [&call.id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(!process::alive(old_pid, call.birth.as_deref()));
+        assert_eq!(
+            store.cancel_client_call(&call.id).unwrap().as_deref(),
+            Some(call.id.as_str())
+        );
+        assert!(store.pending_dsh().unwrap().is_empty());
+        assert!(matches!(
+            store.resume(&call, None).unwrap().unwrap().outcome,
+            Some(Outcome::Cancelled)
+        ));
     }
 
     #[tokio::test]

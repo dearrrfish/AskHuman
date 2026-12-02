@@ -379,6 +379,7 @@ public struct AskView: Codable, Equatable, Hashable, Sendable {
     public var questions: [QuestionView]
     public var selectOnly: Bool
     public var single: Bool
+    @OmitFalse public var dshBridge: Bool
     @OmitFalse public var whatsNext: Bool
     /// The quick replies the answer screen's menu offers, in the order they are shown: the Mac's own list as it was
     /// when the question was created (docs/specs/special-replies.md D27, N8). Empty where the menu has no replies
@@ -398,7 +399,7 @@ public struct AskView: Codable, Equatable, Hashable, Sendable {
     public var replyMode: String?
 
     private enum CodingKeys: String, CodingKey {
-        case isMarkdown, message, questions, selectOnly, single, whatsNext, quickReplies, annotatable, todoQueue
+        case isMarkdown, message, questions, selectOnly, single, dshBridge, whatsNext, quickReplies, annotatable, todoQueue
         case isNote = "async"
         case replyMode
     }
@@ -406,13 +407,14 @@ public struct AskView: Codable, Equatable, Hashable, Sendable {
     public init(
         isMarkdown: Bool, message: MessageView, questions: [QuestionView], selectOnly: Bool, single: Bool,
         whatsNext: Bool = false, quickReplies: [String] = [], annotatable: Bool = false, todoQueue: Bool = false,
-        isNote: Bool = false, replyMode: String? = nil
+        isNote: Bool = false, replyMode: String? = nil, dshBridge: Bool = false
     ) {
         self.isMarkdown = isMarkdown
         self.message = message
         self.questions = questions
         self.selectOnly = selectOnly
         self.single = single
+        self.dshBridge = dshBridge
         self.whatsNext = whatsNext
         self.quickReplies = quickReplies
         self.annotatable = annotatable

@@ -5,6 +5,7 @@
 
 pub mod composer;
 pub mod diagnostics;
+pub(crate) mod dsh_bridge;
 pub(crate) mod recovery;
 
 use crate::daemon::lifecycle;

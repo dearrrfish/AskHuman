@@ -69,6 +69,40 @@ describe("useSettingsSearch", () => {
     wrapper.unmount();
   });
 
+  it.each(["en", "zh"] as const)("indexes and reveals the DeepSeek Harness card in %s", async (locale) => {
+    i18n.global.locale.value = locale;
+    let search!: ReturnType<typeof useSettingsSearch>;
+    const activeTab = ref<Tab>("general");
+    const readOnly = ref(false);
+    const wrapper = mount(defineComponent({
+      setup() {
+        search = useSettingsSearch({ config: ref<AppConfig | null>(null), activeTab, everydayIntegrationsReadOnly: readOnly });
+        return () => activeTab.value === "integration" ? h("section", { id: "integration-dsh" }) : null;
+      },
+    }), { attachTo: document.body, global: { plugins: [i18n] } });
+    const scroll = vi.fn();
+    const previous = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scroll;
+    vi.useFakeTimers();
+    try {
+      search.searchQuery.value = locale === "en" ? "DSH" : "提问接管";
+      const entry = search.searchResults.value.find((result) => result.target === "integration-dsh");
+      expect(entry).toMatchObject({ title: "DeepSeek Harness", tab: "integration" });
+      await search.gotoSearchResult(entry!);
+      expect(wrapper.get("#integration-dsh").classes()).toContain("search-hit-highlight");
+      expect(scroll).toHaveBeenCalledOnce();
+      search.searchQuery.value = "DSH";
+      readOnly.value = true;
+      expect(search.searchResults.value).toEqual([]);
+      vi.runAllTimers();
+    } finally {
+      wrapper.unmount();
+      HTMLElement.prototype.scrollIntoView = previous;
+      vi.useRealTimers();
+      i18n.global.locale.value = "en";
+    }
+  });
+
   it("indexes the Pi integration card", async () => {
     i18n.global.locale.value = "en";
     let search!: ReturnType<typeof useSettingsSearch>;

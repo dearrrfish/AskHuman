@@ -20,6 +20,8 @@ use std::time::Duration;
 
 /// 提交按钮回传数据（inline 键盘）。
 const SUBMIT_CALLBACK: &str = "submit";
+const SKIP_CALLBACK: &str = "dsh_skip";
+const CLEAR_TEXT_CALLBACK: &str = "dsh_clear_text";
 
 /// 事件源轮询间隔：每隔此时长从 Router 句柄取一次事件，以便分片检查抢答信号。
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
@@ -249,6 +251,7 @@ async fn ask_question(
     let mut input = saved.input;
     let mut processed = saved.processed_events;
     let (header, content, body) = question_text(ctx, &displays);
+    let restored = saved.message_id.is_some();
     let id = match saved.message_id {
         Some(id) => match id.parse::<i64>() {
             Ok(id) => id,
@@ -258,7 +261,7 @@ async fn ask_question(
             if preempt.is_cancelled() {
                 return QuestionOutcome::Interrupted;
             }
-            let keyboard = card_keyboard(&options, &selected, ctx.lang, ctx.note_option());
+            let keyboard = card_keyboard(ctx, &options, &selected, &input);
             let id = send_composed(
                 client,
                 &header,
@@ -281,10 +284,19 @@ async fn ask_question(
         }
     };
     if let Some(answer) = saved.answer {
-        finalize_card(client, id, &header, &content, submitted_label(ctx), ctx).await;
+        if ctx.validate_dsh_answer(&answer).is_err() {
+            return QuestionOutcome::Lost;
+        }
+        let status = submitted_label(ctx, &answer);
+        finalize_card(client, id, &header, &content, status, ctx).await;
         return QuestionOutcome::Answered(answer);
     }
     register_card(events, ctx, id, client.chat_id());
+    if restored && ctx.is_dsh() && !preempt.is_cancelled() {
+        client
+            .edit_message_reply_markup(id, card_keyboard(ctx, &options, &selected, &input))
+            .await;
+    }
     loop {
         let event = if preempt.is_handoff() {
             match events.try_recv() {
@@ -307,7 +319,7 @@ async fn ask_question(
                 Err(_) => continue,
             }
         };
-        if handle_event(
+        if let Some(answer) = handle_event(
             event,
             client,
             ctx,
@@ -320,8 +332,8 @@ async fn ask_question(
         )
         .await
         {
-            let answer = submitted_answer(ctx, &selected, &input);
-            finalize_card(client, id, &header, &content, submitted_label(ctx), ctx).await;
+            let status = submitted_label(ctx, &answer);
+            finalize_card(client, id, &header, &content, status, ctx).await;
             events.clear_active(id);
             return QuestionOutcome::Answered(answer);
         }
@@ -359,7 +371,16 @@ fn question_text(ctx: &QuestionCtx<'_>, displays: &[String]) -> (String, String,
     };
     let header = format!("❓ {title}");
     let content = card_content(ctx.text, displays);
-    let hint = if ctx.select_only {
+    let hint = if ctx.is_dsh() {
+        match (ctx.options.is_empty(), ctx.single, ctx.lang) {
+            (true, _, Lang::En) => "Send a text answer, then tap Submit. Tap Skip to leave this question unanswered.",
+            (true, _, Lang::Zh) => "发送文字后点「提交」。点「跳过」可留空。",
+            (false, true, Lang::En) => "Pick one option or send a text answer, then tap Submit. Tap Skip to leave this question unanswered.",
+            (false, true, Lang::Zh) => "选择一项或发送文字，然后点「提交」。点「跳过」可留空。",
+            (false, false, Lang::En) => "Pick options, send a text answer, or do both, then tap Submit. Tap Skip to leave this question unanswered.",
+            (false, false, Lang::Zh) => "选择选项、发送文字，或两者都做，然后点「提交」。点「跳过」可留空。",
+        }
+    } else if ctx.select_only {
         if ctx.single {
             i18n::tr(ctx.lang, "channel.tgActionHintSelectSingle")
         } else {
@@ -376,25 +397,68 @@ fn question_text(ctx: &QuestionCtx<'_>, displays: &[String]) -> (String, String,
     (header, content, body)
 }
 
-fn question_answer(selected: Vec<String>, input: &str) -> QuestionAnswer {
-    QuestionAnswer {
-        selected_options: selected,
-        user_input: (!input.trim().is_empty()).then(|| input.trim().to_string()),
-        ..Default::default()
-    }
-}
-
 fn submitted_answer(ctx: &QuestionCtx<'_>, selected: &[String], input: &str) -> QuestionAnswer {
     if ctx.note {
-        ctx.note_answer()
-    } else {
-        question_answer(selected.to_vec(), input)
+        return ctx.note_answer();
     }
+    let input = if ctx.is_dsh() { input } else { input.trim() };
+    let custom = (!input.trim().is_empty()).then(|| input.to_string());
+    ctx.submitted_answer(selected.to_vec(), custom)
 }
 
-fn submitted_label<'a>(ctx: &'a QuestionCtx<'_>) -> &'a str {
+fn button_answer(
+    ctx: &QuestionCtx<'_>,
+    selected: &[String],
+    input: &str,
+    skip: bool,
+) -> Result<QuestionAnswer, &'static str> {
+    if !skip && ctx.select_only && !ctx.note && selected.is_empty() {
+        return Err(i18n::tr(ctx.lang, "channel.tgSelectRequired"));
+    }
+    let answer = if skip {
+        QuestionAnswer::default()
+    } else {
+        submitted_answer(ctx, selected, input)
+    };
+    if ctx.is_dsh() && !skip && answer.selected_options.is_empty() && answer.user_input.is_none() {
+        return Err(match ctx.lang {
+            Lang::En => "Enter an answer or tap Skip.",
+            Lang::Zh => "请输入答案，或点「跳过」。",
+        });
+    }
+    ctx.validate_dsh_answer(&answer)?;
+    Ok(answer)
+}
+
+fn submitted_label<'a>(ctx: &'a QuestionCtx<'_>, answer: &QuestionAnswer) -> &'a str {
+    if ctx.is_dsh() && answer.selected_options.is_empty() && answer.user_input.is_none() {
+        return match ctx.lang {
+            Lang::En => "Skipped",
+            Lang::Zh => "已跳过",
+        };
+    }
     ctx.note_option()
         .unwrap_or_else(|| i18n::tr(ctx.lang, "channel.tgReplied"))
+}
+
+fn add_dsh_text(
+    ctx: &QuestionCtx<'_>,
+    selected: &mut Vec<String>,
+    input: &mut String,
+    text: &str,
+) -> Result<(), &'static str> {
+    let draft = if input.is_empty() {
+        text.to_string()
+    } else {
+        format!("{input}\n{text}")
+    };
+    let next_selection = if ctx.single { &[] } else { selected.as_slice() };
+    ctx.validate_dsh_answer(&submitted_answer(ctx, next_selection, &draft))?;
+    if ctx.single {
+        selected.clear();
+    }
+    *input = draft;
+    Ok(())
 }
 
 /// 把卡片编辑为终态：保留头部 + 内容（题干 + 选项清单），追加状态行，并移除按钮（不传 reply_markup）。
@@ -515,7 +579,7 @@ fn compose_html(header: &str, body: &str, is_markdown: bool, note: bool) -> Stri
     }
 }
 
-/// 处理一个 Router 分发来的事件；返回 true 表示已终结（用户点「提交」）。
+/// 处理一个 Router 分发来的事件；返回答案表示已终结（用户点「提交」或「跳过」）。
 /// 选项切换走 callback（`toggle:`）；提交走 callback（`submit`）；卡片之后的文字累积进 `user_input`。
 /// 路由（chat / 卡片匹配）已由 Router 完成，这里只处理业务语义。
 #[allow(clippy::too_many_arguments)]
@@ -529,28 +593,26 @@ async fn handle_event(
     input: &mut String,
     card_message_id: i64,
     processed: &mut Vec<String>,
-) -> bool {
+) -> Option<QuestionAnswer> {
     match event {
         TgInbound::Callback(callback) => {
             let callback_id = callback.get("id").and_then(Value::as_str).unwrap_or("");
             let identity = format!("callback:{callback_id}");
             if processed.contains(&identity) {
                 client.answer_callback_query(callback_id).await;
-                return false;
+                return None;
             }
             let data = callback.get("data").and_then(Value::as_str).unwrap_or("");
-            if data == SUBMIT_CALLBACK {
-                if ctx.select_only && !ctx.note && selected.is_empty() {
-                    client
-                        .answer_callback_query_alert(
-                            callback_id,
-                            i18n::tr(ctx.lang, "channel.tgSelectRequired"),
-                        )
-                        .await;
-                    return false;
-                }
+            let skip = ctx.is_dsh() && data == SKIP_CALLBACK;
+            if data == SUBMIT_CALLBACK || skip {
+                let answer = match button_answer(ctx, selected, input, skip) {
+                    Ok(answer) => answer,
+                    Err(error) => {
+                        client.answer_callback_query_alert(callback_id, error).await;
+                        return None;
+                    }
+                };
                 remember_event(processed, identity);
-                let answer = submitted_answer(ctx, selected, input);
                 if !ctx
                     .commit_response(
                         "telegram",
@@ -559,43 +621,61 @@ async fn handle_event(
                     )
                     .await
                 {
-                    return false;
+                    return None;
                 }
                 client.answer_callback_query(callback_id).await;
-                return true;
+                return Some(answer);
             }
             if ctx.note {
                 client.answer_callback_query(callback_id).await;
-                return false;
+                return None;
             }
-            if let Some(index) = data
+            if ctx.is_dsh() && data == CLEAR_TEXT_CALLBACK {
+                input.clear();
+            } else if let Some(option) = data
                 .strip_prefix("toggle:")
                 .and_then(|index| index.parse::<usize>().ok())
+                .and_then(|index| options.get(index))
             {
-                if let Some(option) = options.get(index) {
-                    if ctx.single {
-                        toggle_single(selected, option);
-                    } else {
-                        toggle(selected, option);
+                if ctx.single {
+                    toggle_single(selected, option);
+                    if ctx.is_dsh() {
+                        input.clear();
                     }
-                    remember_event(processed, identity);
-                    if !ctx.commit_response("telegram", &json!({"selectedOptions": selected, "input": input, "processedEvents": processed}), preempt).await { return false; }
-                    client
-                        .edit_message_reply_markup(
-                            card_message_id,
-                            card_keyboard(options, selected, ctx.lang, None),
-                        )
-                        .await;
+                } else {
+                    toggle(selected, option);
                 }
+            } else {
+                client.answer_callback_query(callback_id).await;
+                return None;
             }
+            remember_event(processed, identity);
+            if !ctx
+                .commit_response(
+                    "telegram",
+                    &json!({"selectedOptions": selected, "input": input, "processedEvents": processed}),
+                    preempt,
+                )
+                .await
+            {
+                return None;
+            }
+            client
+                .edit_message_reply_markup(
+                    card_message_id,
+                    card_keyboard(ctx, options, selected, input),
+                )
+                .await;
             client.answer_callback_query(callback_id).await;
-            false
+            None
         }
         TgInbound::Text {
-            text, message_id, ..
+            text,
+            message_id,
+            reply_to_message_id,
         } => {
             if ctx.note {
-                return false;
+                return None;
             }
             if ctx.select_only {
                 if let Some(reply) = super::conversation::answer_inbound_reply(
@@ -607,18 +687,48 @@ async fn handle_event(
                 ) {
                     send_inbound_reply(client, reply, ctx.lang).await;
                 }
-                return false;
+                return None;
             }
             let identity = format!("text:{message_id}");
             if message_id <= card_message_id || processed.contains(&identity) {
-                return false;
+                return None;
             }
-            if !input.is_empty() {
-                input.push('\n');
+            let update_markup = ctx.is_dsh() && input.is_empty();
+            if ctx.is_dsh() {
+                if text.trim().is_empty()
+                    || reply_to_message_id.is_some_and(|id| id != card_message_id)
+                {
+                    return None;
+                }
+                if let Err(error) = add_dsh_text(ctx, selected, input, &text) {
+                    let _ = client.send_message(error, None, None).await;
+                    return None;
+                }
+            } else {
+                if !input.is_empty() {
+                    input.push('\n');
+                }
+                input.push_str(&text);
             }
-            input.push_str(&text);
             remember_event(processed, identity);
-            if !ctx.commit_response("telegram", &json!({"selectedOptions": selected, "input": input, "processedEvents": processed}), preempt).await { return false; }
+            if !ctx
+                .commit_response(
+                    "telegram",
+                    &json!({"selectedOptions": selected, "input": input, "processedEvents": processed}),
+                    preempt,
+                )
+                .await
+            {
+                return None;
+            }
+            if update_markup {
+                client
+                    .edit_message_reply_markup(
+                        card_message_id,
+                        card_keyboard(ctx, options, selected, input),
+                    )
+                    .await;
+            }
             if let Some(reply) = super::conversation::answer_inbound_reply(
                 Some(crate::autochannel::AckKind::Text),
                 crate::autochannel::AckMode::Card,
@@ -628,7 +738,7 @@ async fn handle_event(
             ) {
                 send_inbound_reply(client, reply, ctx.lang).await;
             }
-            false
+            None
         }
     }
 }
@@ -666,12 +776,12 @@ pub(crate) const KEYBOARD_ROW_WIDTH: usize = 4;
 /// 选项全文列在卡片正文里；按钮放字母既规避超长选项显示不全，也让 callback_data 短小。
 /// callback_data 用选项下标（`toggle:{i}`）：Telegram 限制其 ≤ 64 字节。
 fn card_keyboard(
+    ctx: &QuestionCtx<'_>,
     options: &[String],
     selected: &[String],
-    lang: Lang,
-    note_option: Option<&str>,
+    input: &str,
 ) -> Value {
-    if let Some(label) = note_option {
+    if let Some(label) = ctx.note_option() {
         return json!({ "inline_keyboard": [[{ "text": label, "callback_data": SUBMIT_CALLBACK }]] });
     }
     let mut rows: Vec<Value> = Vec::new();
@@ -691,9 +801,20 @@ fn card_keyboard(
         rows.push(Value::Array(row));
         i += KEYBOARD_ROW_WIDTH;
     }
-    rows.push(json!([
-        { "text": i18n::tr(lang, "channel.tgSendButton"), "callback_data": SUBMIT_CALLBACK }
-    ]));
+    let mut actions = vec![json!({
+        "text": i18n::tr(ctx.lang, "channel.tgSendButton"), "callback_data": SUBMIT_CALLBACK,
+    })];
+    if ctx.is_dsh() {
+        let (skip, clear_text) = match ctx.lang {
+            Lang::En => ("Skip", "Clear text"),
+            Lang::Zh => ("跳过", "清除文字"),
+        };
+        actions.push(json!({"text": skip, "callback_data": SKIP_CALLBACK}));
+        if !input.is_empty() {
+            rows.push(json!([{"text": clear_text, "callback_data": CLEAR_TEXT_CALLBACK}]));
+        }
+    }
+    rows.push(Value::Array(actions));
     json!({ "inline_keyboard": rows })
 }
 
@@ -708,6 +829,56 @@ pub(super) fn register_card(events: &RoutedTg, ctx: &QuestionCtx<'_>, id: i64, c
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dsh_bridge_submit_requires_an_answer_but_skip_discards_the_draft() {
+        let mut ask = AskRequest::new(
+            MessagePrompt::default(),
+            vec![crate::models::Question::new("Question".into(), vec![])],
+            false,
+        );
+        ask.dsh_bridge = true;
+        let ctx = super::super::conversation::dsh_presentation_fixture(&ask, &[]);
+        assert!(button_answer(&ctx, &[], "", false).is_err());
+        let answer = button_answer(&ctx, &[], "unsent draft", true).unwrap();
+        assert!(answer.is_empty());
+        assert_eq!(submitted_label(&ctx, &answer), "Skipped");
+        assert_eq!(
+            card_keyboard(&ctx, &[], &[], "")["inline_keyboard"][0][1]["callback_data"],
+            SKIP_CALLBACK
+        );
+        assert_eq!(
+            card_keyboard(&ctx, &[], &[], "draft")["inline_keyboard"][0][0]["callback_data"],
+            CLEAR_TEXT_CALLBACK
+        );
+    }
+
+    #[test]
+    fn dsh_bridge_switches_from_option_to_text_only_for_single_select() {
+        let mut ask = AskRequest::new(
+            MessagePrompt::default(),
+            vec![crate::models::Question::new(
+                "Question".into(),
+                vec![crate::models::OptionItem::new("A", false)],
+            )],
+            false,
+        );
+        ask.dsh_bridge = true;
+        for single in [false, true] {
+            ask.single = single;
+            let ctx = super::super::conversation::dsh_presentation_fixture(&ask, &[]);
+            let mut selected = vec!["A".to_string()];
+            let mut input = String::new();
+            let too_long = "界".repeat(2731);
+            assert!(add_dsh_text(&ctx, &mut selected, &mut input, &too_long).is_err());
+            assert_eq!(selected, ["A"]);
+            assert!(input.is_empty());
+            add_dsh_text(&ctx, &mut selected, &mut input, "  custom  ").unwrap();
+            let answer = button_answer(&ctx, &selected, &input, false).unwrap();
+            assert_eq!(answer.selected_options.is_empty(), single);
+            assert_eq!(answer.user_input.as_deref(), Some("  custom  "));
+        }
+    }
 
     #[test]
     fn telegram_ask_baseline() {
@@ -736,7 +907,7 @@ mod tests {
             let (header, _, body) = question_text(&ctx, &[option.into()]);
             let output = json!({
                 "text": compose_html(&header, &body, ctx.is_markdown, false),
-                "keyboard": card_keyboard(&[option.into()], &[], ctx.lang, None),
+                "keyboard": card_keyboard(&ctx, &[option.into()], &[], ""),
             });
             assert_eq!(output.to_string(), expected);
         }
@@ -759,15 +930,15 @@ mod tests {
                 format!("<i>{caption}</i>")
             );
             assert_eq!(
-                card_keyboard(&[label.into()], &[], lang, ctx.note_option()),
+                card_keyboard(&ctx, &[label.into()], &[], ""),
                 json!({"inline_keyboard": [[{"callback_data": "submit", "text": label}]]}),
             );
             let answer = submitted_answer(&ctx, &[], "ignored text");
             assert_eq!(answer.selected_options, [label]);
             assert!(answer.user_input.is_none());
-            assert_eq!(submitted_label(&ctx), label);
+            assert_eq!(submitted_label(&ctx, &answer), label);
             assert_eq!(
-                compose_html(&header, submitted_label(&ctx), false, true),
+                compose_html(&header, submitted_label(&ctx, &answer), false, true),
                 format!("<i>{caption}</i>\n\n{label}")
             );
         }

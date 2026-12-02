@@ -10,6 +10,7 @@ import AgentProfilesSection from "./AgentProfilesSection.vue";
 import CodexDesktopSettings from "./CodexDesktopSettings.vue";
 import CursorDesktopSettings from "./CursorDesktopSettings.vue";
 import CollaborationStyleEditor from "./CollaborationStyleEditor.vue";
+import DshSettingsCard from "./DshSettingsCard.vue";
 import { useI18n } from "vue-i18n";
 import { agentTags, hasDetails, type AgentCardInput } from "./agentCard";
 import { useSettingsContext } from "./context";
@@ -113,6 +114,8 @@ const messageUnderHeader = (id: AgentId) =>
       @retry="retryCollaborationStyle"
     />
   </div>
+
+  <DshSettingsCard :highlighted="settingsTargetHighlight === 'integration-dsh'" />
 
   <div class="integration-manual">
   <!-- 手动集成：参考提示词（CLI / MCP 双版本 + MCP 配置示例） -->

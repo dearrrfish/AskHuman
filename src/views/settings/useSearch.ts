@@ -112,6 +112,14 @@ export function useSettingsSearch(deps: {
       "settings.channels.windowModeHint",
     ]);
     windowMode.extra.push("sidebar", "merged", "independent", "window mode", "弹窗模式", "作答窗口");
+    const dsh = e("integration", "settings.integration.dsh.title", [
+      "settings.integration.dsh.description",
+      "settings.integration.dsh.profileDirectory",
+      "settings.integration.dsh.authorization",
+      "settings.integration.dsh.connection",
+      "settings.integration.dsh.takeover",
+    ]);
+    dsh.extra.push("DSH", "DeepSeek Harness profile");
     const list: SearchEntry[] = [
       // 通用
       e("general", "settings.appearance.title"),
@@ -168,6 +176,7 @@ export function useSettingsSearch(deps: {
       lit("integration", "Grok", ["Agent"]),
       lit("integration", "Antigravity", ["Agent"]),
       lit("integration", "Pi", ["Agent"]),
+      { ...dsh, target: "integration-dsh" },
       e("integration", "settings.integration.lifecycleTitle", [
         "settings.integration.lifecycleHint",
         "settings.integration.manualLifecycleHint",

@@ -25,7 +25,7 @@ const SEP: &str = "\u{1}";
 /// 会话键（spec D1）：真实 agent session 优先，退到 MCP 实例 id；都没有则不参与收敛。
 /// 两类键带前缀，避免不同来源的字符串偶然相等。
 pub fn session_key(task: &TaskRequest) -> Option<String> {
-    if task.r#async {
+    if task.r#async || task.dsh_origin.is_some() {
         return None;
     }
     super::away::session_key_of(task)
@@ -241,6 +241,7 @@ mod tests {
 
     fn task() -> TaskRequest {
         TaskRequest {
+            dsh_origin: None,
             caller_cwd: None,
             native_request_id: None,
             message: MessagePrompt {

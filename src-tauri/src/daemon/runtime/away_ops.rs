@@ -30,7 +30,14 @@ pub(super) fn broadcast_away(state: &Arc<ServerState>) {
 pub(super) fn apply_away_op(state: &Arc<ServerState>, op: &AwayOp) -> AwaySnapshot {
     let outcome = state.away.apply(op, now_ms());
     if outcome.changed {
-        log(&format!("away state changed by {op:?}"));
+        match op {
+            AwayOp::State => {}
+            AwayOp::Start { .. } => log("global away mode enabled"),
+            AwayOp::End => log("global away mode disabled"),
+            AwayOp::Session { setting, .. } => {
+                log(&format!("session away mode changed to {setting:?}"))
+            }
+        }
         if let Some(key) = outcome.unmuted_session.as_deref() {
             queue_unmute_notice(state, key);
         }
@@ -89,14 +96,34 @@ pub(super) async fn finish_auto_reply(
     task: &TaskRequest,
     reply: AutoReply,
     w: &mut Writer,
+    recovery: Option<&crate::daemon::recovery::RequestContext>,
 ) {
-    let request_id = uuid::Uuid::new_v4().to_string();
+    use crate::daemon::recovery::Outcome;
+
+    let request_id =
+        recovery.map_or_else(|| uuid::Uuid::new_v4().to_string(), |ctx| ctx.id.clone());
     let json = task.output_format == crate::models::OutputFormat::Json;
-    let stdout = if json {
+    let mut stdout = if json {
         output::auto_reply_json(reply.kind.channel(), &reply.text)
     } else {
         output::auto_reply_output(&reply.text)
     };
+    if let Some(context) = recovery {
+        // Keep the automatic decision across handoff before telling the worker it has started.
+        match live_update::save_outcome(
+            context,
+            Outcome::Ask(RenderOutcome {
+                stdout,
+                stderr: None,
+                exit_code: 0,
+            }),
+        )
+        .await
+        {
+            Outcome::Ask(saved) => stdout = saved.stdout,
+            _ => return,
+        }
+    }
     record_auto_reply(state, task, &reply, &request_id);
     log(&format!(
         "request {request_id} answered automatically ({})",

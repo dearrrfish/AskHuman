@@ -273,6 +273,7 @@ pub fn ask_view(
             questions,
             select_only: request.select_only,
             single: request.single,
+            dsh_bridge: request.dsh_bridge,
             whats_next: request.whats_next,
             todo_queue: request.todo_queue,
             quick_replies: request.quick_replies.clone(),

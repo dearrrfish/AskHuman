@@ -484,6 +484,20 @@ export const agentProfileDismissDiscovered = (agent: AgentId, root: string) =>
 export const agentProfileReveal = (agent: AgentId, id: string) =>
   invoke<void>("agent_profile_reveal", { agent, id });
 
+export interface DshSettingsProfile {
+  profileDir: string;
+  directoryAvailable: boolean;
+  authorized: boolean;
+  connection: "unknown" | "disconnected" | "connected";
+  takeover: "unknown" | "unavailable" | "available";
+}
+
+export const dshSettingsStatus = (profileDir: string | null) =>
+  invoke<{ profiles: string[]; selected: DshSettingsProfile | null }>("dsh_settings_status", { profileDir });
+
+export const dshSettingsSetAuthorized = (profileDir: string, authorized: boolean) =>
+  invoke<DshSettingsProfile>("dsh_settings_set_authorized", { profileDir, authorized });
+
 export const agentPermissionSet = (agent: AgentId, enabled: boolean) =>
   invoke<void>("agent_permission_set", { agent, enabled });
 

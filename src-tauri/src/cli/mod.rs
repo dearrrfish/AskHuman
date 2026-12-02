@@ -9,6 +9,7 @@ mod cursor_cmd;
 pub mod debug_cmd;
 pub mod dev_cmd;
 pub mod doctor;
+mod dsh_bridge;
 pub mod file_attachment;
 pub mod help;
 pub mod image_writer;
@@ -161,6 +162,24 @@ pub fn dispatch() {
             );
         }
         let _ = CALLER_AGENT_HINT.set(hint);
+    }
+    match argv.get(1).map(String::as_str) {
+        Some("__dsh-bridge") if argv.len() == 2 => match dsh_bridge::run() {
+            Ok(()) => exit(0),
+            Err(error) => {
+                eprintln!("AskHuman: {error}");
+                exit(1);
+            }
+        },
+        Some("__dsh-bridge") => exit(1),
+        Some("dsh") => match dsh_bridge::manage(&argv[2..], Lang::from_system()) {
+            Ok(()) => exit(0),
+            Err(error) => {
+                eprintln!("AskHuman: {error}");
+                exit(1);
+            }
+        },
+        _ => {}
     }
     let lang = Lang::current();
 
@@ -778,6 +797,7 @@ pub fn dispatch() {
                     .as_deref()
                     .and_then(crate::agents::AgentKind::parse);
                 let mut task = crate::ipc::TaskRequest {
+                    dsh_origin: None,
                     caller_cwd: std::env::current_dir()
                         .ok()
                         .map(|p| p.to_string_lossy().into_owned()),

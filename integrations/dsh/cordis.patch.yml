@@ -1,0 +1,5 @@
+- insert:
+    - id: askhuman-dsh
+      name: '@askhuman/dsh'
+      config:
+        enabled: false

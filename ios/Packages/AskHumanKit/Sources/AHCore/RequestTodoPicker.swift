@@ -155,7 +155,7 @@ public final class RequestTodoPicker {
     /// The request takes todos at all: not a select-only form, and its Mac knows how.
     private var takesTodos: Bool {
         // Adding a todo from a note is independent of acknowledging or replying to it.
-        composer.ask.isNote ? mac?.caps.todos == true : (!composer.selectOnly && macTakesPicks)
+        composer.ask.isNote ? mac?.caps.todos == true : (!composer.selectOnly && !composer.ask.dshBridge && macTakesPicks)
     }
 
     /// The queue can be asked for now.

@@ -454,9 +454,15 @@ pub fn render_json(
             let user_input = ans
                 .user_input
                 .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(|s| s.to_string());
+                .map(|text| {
+                    if request.dsh_bridge {
+                        text
+                    } else {
+                        text.trim()
+                    }
+                })
+                .filter(|text| !text.trim().is_empty())
+                .map(str::to_string);
             let images = image_paths_per_q.get(i).map(Vec::as_slice).unwrap_or(&[]);
             let files: Vec<String> = images.iter().chain(ans.files.iter()).cloned().collect();
 

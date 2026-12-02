@@ -413,9 +413,18 @@ pub fn clear_native_context(command: &mut Command) {
     }
 }
 
+fn dev_question_needs_test_profile(dsh_bridge: bool, requires: bool) -> bool {
+    !dsh_bridge && requires
+}
+
 pub fn validate_task(task: &mut crate::ipc::TaskRequest) -> Result<(), String> {
     let Some(info) = task.message.development.as_ref() else {
-        if super::session::requires_test_profile() {
+        // A DSH bridge task carries its own profile binding and authorization; it is not a
+        // client-supplied Dev question, so the test-profile gate does not apply.
+        if dev_question_needs_test_profile(
+            task.dsh_origin.is_some(),
+            super::session::requires_test_profile(),
+        ) {
             return Err("Dev questions require dev ask or an isolated test profile".into());
         }
         return Ok(());
@@ -818,6 +827,13 @@ pub async fn wait_for_executor_exit(info: &VerificationInfo) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dsh_bridge_questions_bypass_the_dev_test_profile_gate() {
+        assert!(!super::dev_question_needs_test_profile(true, true));
+        assert!(super::dev_question_needs_test_profile(false, true));
+        assert!(!super::dev_question_needs_test_profile(false, false));
+    }
+
     use super::*;
 
     #[test]
