@@ -1456,6 +1456,6 @@ iOS App 双架构模拟器编译、前端类型检查、Clippy 与编译器生�
 - [x] 候选 `4581ab6f` 推送到 `dsh-beta-ci`。DSH bundle 单测 41/41、打包 12 个文件、Linux 26 项隔离冒烟、Windows x64 构建与测试通过；Nix CI 通过。桌面 CI 的 macOS x64／arm64 与 iOS 作业三次都没有分配到运行器；`macos-14` 最小探测也同样被取消，确认是该 fork 没有可用 macOS 运行器。
 - [ ] macOS x64／arm64 与 iOS 托管 CI 仍待可用的 GitHub macOS 运行器；当前 fork 未分配。
 - [ ] 用独立测试 bot 重验真实 Telegram 问答与撤卡；本机当前没有可用的独立 Dev 渠道预设。
-- [ ] 补验桌面自然结束确认卡。`confirmStop` 仍默认关闭，Alpha 只在真实 Telegram 验过续跑与结束。
+- [x] 桌面自然结束确认卡：私有 Sway + 真实 DSH headless + mock LLM；Continue 后同回合续跑，第二张卡 End 结束，history 两条 popup 记录。
 - [ ] 非本机平台与渠道分项验收：macOS、iOS、Windows、PTC、ACP、headless、远程 Host，以及 Slack／飞书／钉钉的 DSH 真机闭环。
 - [ ] 后续能力：远程主动 Stop、任意时点插话、新建／Fork、审批、定时题、附件、`show_last` 精确查询、`whats_next` 任务交接和 `todo_*` 项目归属。
