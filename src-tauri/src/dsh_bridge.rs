@@ -298,6 +298,9 @@ impl Ask {
             .iter()
             .find(|q| !q.options.is_empty())
             .is_some_and(|q| !q.multi_select.unwrap_or(false));
+        // The plugin sends its final reply excerpt in the dedicated stop confirmation.
+        let is_markdown = matches!(self.questions.as_slice(), [question]
+            if question.id == "confirm-stop" && question.detail.is_some());
         let questions = self
             .questions
             .iter()
@@ -334,7 +337,7 @@ impl Ask {
             native_request_id: None,
             message: MessagePrompt::default(),
             questions,
-            is_markdown: false,
+            is_markdown,
             source: "DeepSeek Harness".into(),
             lang: lang.code().into(),
             project: crate::project::detect_from(Path::new(&session_cwd)),
@@ -634,6 +637,39 @@ mod tests {
             "发布\n\n需要哪些内容？\n\n附加说明\n\n日志: 附上运行状态"
         );
         assert_eq!(task.questions[0].predefined_options[1].text, "截图");
+    }
+
+    #[test]
+    fn stop_confirmation_excerpt_uses_markdown() {
+        let directory = tempfile::tempdir().unwrap();
+        let profile = canonical_directory(directory.path().to_str().unwrap()).unwrap();
+        let permissions = Permissions(directory.path().join("settings"));
+        permissions.set(&profile, true).unwrap();
+        let permit = permissions.permit(&profile).unwrap().unwrap();
+        let excerpt = "## Result\n\n- **Done**\n- `cargo test`";
+        let mut value = fixture()["ask"].clone();
+        value["sessionCwd"] = serde_json::json!(profile);
+        value["cwd"] = serde_json::json!(profile);
+        value["questions"] = serde_json::json!([{
+            "id": "confirm-stop",
+            "question": "The agent is ready to end this turn.",
+            "detail": excerpt,
+            "options": [{ "label": "Continue conversation" }, { "label": "End conversation" }],
+            "multiSelect": false,
+        }]);
+        let Input::Ask(ask) = serde_json::from_value(value).unwrap() else {
+            panic!("expected ask");
+        };
+        let task = ask.task(&permit, 42, crate::i18n::Lang::En).unwrap();
+        assert!(task.is_markdown);
+        assert_eq!(
+            task.questions[0].message,
+            format!("The agent is ready to end this turn.\n\n{excerpt}")
+        );
+        assert_eq!(
+            task.questions[0].predefined_options[1].text,
+            "End conversation"
+        );
     }
 
     #[test]

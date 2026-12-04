@@ -555,7 +555,7 @@ Daemon 里的又一个渠道：手机上的 AskHuman App 回答问题、看 / �
 > [配置与使用](../integrations/dsh/README.md) · [集成设计](plans/dsh-agent-integration.md)
 
 - DSH Web Standard `0.2.2-rc.5` 的 Cordis Host bundle 位于 `integrations/dsh/`。AskHuman 设置「Agents」与 DSH Web 插件页共用 Host 保存的提问接管范围和回合结束确认。默认关闭接管和结束确认。`sessionIds` 省略或为 `null` 时覆盖符合条件的普通根会话，`[]` 覆盖零会话。程序路径 `executable` 位于 DSH 插件的高级设置。
-- Host 经受管 `AskHuman __dsh-bridge` 子进程提交题目和接收结果，Daemon 在接单时验证本机授权。`dshBridgeVersion` 协商后复用现有恢复存储与 `Call`／`Resume`／`Cancel`／`Delivered`。DSH 请求只接受选项和纯文本，Away／Mute 自动答复映射为工具错误。
+- Host 经受管 `AskHuman __dsh-bridge` 子进程提交题目和接收结果，Daemon 在接单时验证本机授权。`dshBridgeVersion` 协商后复用现有恢复存储与 `Call`／`Resume`／`Cancel`／`Delivered`。DSH 请求只接受选项和纯文本，Away／Mute 自动答复映射为工具错误。回合结束确认把 Agent 最后一条回复的摘录作为 Markdown 题面提交，普通提问仍是纯文本。
 - 只读 Watch 通过独立本机连接协商 `dshWatchVersion`，向托盘与桌面控制台提供已授权 profile 的连接和会话状态。Watch 只传会话 ID 与状态，授权撤销后隐藏，断连状态仅保留在内存中。可在 AskHuman 设置或用 `dsh enable|status|disable --profile-dir <绝对目录>` 管理本机授权。
 - 桌面设置通过已授权的本机连接协商 `dshSettingsVersion`，向 Host 读取接管配置及未按接管范围过滤的候选会话。双方也支持 `dshSettingsCatalogVersion` 时可按工作区身份搜索和分页读取会话。提交时 Host 按读取版本校验并保存，已提交但回执丢失的写入需要重读确认。
 
