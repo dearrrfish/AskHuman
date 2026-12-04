@@ -38,10 +38,11 @@ Beta 已在主工作树实施，Alpha 基线仍保留在同一候选内。
 - Host：`@askhuman/dsh 0.2.0` 继续复用 DSH 原生配置，`enabled` 与问答路由分离，`confirmStop` 默认关闭，`sessionIds` 省略与空数组语义不变；新增只读 Watch 连接，按 profile 授权代次和连接代次隔离，撤权、停用、daemon 换代和旧连接失效都有回归。
 - 托盘与控制台：已授权 profile 即使没有普通 Agent 也显示 DeepSeek Harness 子菜单；Agent 控制台新增只读会话列表，覆盖运行、待输入、空闲和断连。入口不提供反向控制。
 - 自动化：`pnpm test`、`cargo clippy --all-targets -- -D warnings` 通过；DSH 相关 Rust 测试 16 项通过；隔离冒烟 36 项通过，使用官方 Node `24.21.0`、固定 DSH `0.2.2-rc.5`、干净 npm prefix 和真实安装版 Cordis，覆盖真实 DSH 的三种状态、撤权、停用、重连与 daemon 换代。完整 Rust 回归 3803 项通过，4 项失败均为本机环境限制（缺少 `/bin/sleep`、Cursor 本地数据库、popup reaper 计时），与 DSH 改动无关。
-- 原生验收：私有 Sway 中的托盘 StatusNotifier/DBusMenu 与只读 Watch 已通过，截图和菜单 JSON 在 `src-tauri/target/dsh-beta/ui-settings-boECvR/`。设置卡已在重建候选上原生打开，`dsh_settings_status` 正常返回且不再报命令缺失；该 headless Sway 没有指针能力，原生选择、授予／撤销、文件选择器和错误路径未完成，这些交互由 5 项组件测试和浏览器渲染检查覆盖。
+- 原生验收：私有 Sway 中的托盘 StatusNotifier/DBusMenu 与只读 Watch 已通过，截图和菜单 JSON 在 `src-tauri/target/dsh-beta/ui-settings-boECvR/`。在 Minos 的隔离 X11 显示中，用鼠标在候选的原生 Tauri 设置窗口选择测试 profile、点击授予和撤销。界面依次显示未授权、已授权、未授权；独立 CLI 状态确认同一绑定从启用变回停用。无 Host 连接时，三种状态分别显示。文件选择器和错误路径由组件测试覆盖。[授予截图](../../src-tauri/target/dsh-beta/native-grant.KZgwVt/settings-granted.png) · [撤销截图](../../src-tauri/target/dsh-beta/native-grant.KZgwVt/settings-revoked.png) · [权限状态](../../src-tauri/target/dsh-beta/native-grant.KZgwVt/acceptance.json)
 - 候选 `4581ab6f` 已推送到公开 fork 的 `dsh-beta-ci`。桌面 CI [run 46865604972](https://github.com/dearrrfish/AskHuman/actions/runs/46865604972) 中，DSH bundle 单测 41/41、打包 12 个文件、Linux 26 项隔离冒烟、Windows x64 构建与测试通过；macOS x64／arm64 与 iOS 作业三次都没有分配到运行器，未执行任何步骤；另用 `macos-14` 最小探测工作流复现同样结果，确认是该 fork 没有可用 macOS 运行器，而不是 `macos-26` 标签问题。Nix CI [run 46865614796](https://github.com/dearrrfish/AskHuman/actions/runs/46865614796) 通过。
 - 桌面自然结束确认卡已在本机私有 Sway、真实 DSH headless 和 mock LLM 上验证：第一张卡选择 Continue 后同一回合继续，第二张卡选择 End 后结束；AskHuman history 有两条 `popup` 记录，证据在 `src-tauri/target/dsh-beta/ui-stop-SRQsKn/`。
-- 待完成：macOS x64／arm64 与 iOS 的托管 CI（当前 fork 无运行器）；用独立测试 bot 重验真实 Telegram；非本机平台与渠道分项验收。
+- 真实 Telegram 在 Minos 通过 Beta 重验（2026-12-02）。使用候选 `4581ab6f`、DSH Web Standard `0.2.2-rc.5`、`@askhuman/dsh 0.2.0`、回环 mock 模型和用户在私有设置窗口配置的独立 bot。第一轮 Telegram 提交「选项 B」，AskHuman 历史记录 `telegram/send`，DSH 工具收到相同的选项并正常结束。第二轮确认卡片已送达后从 DSH Web 执行 Stop，用户确认 Telegram 卡标为取消且作答按钮消失。AskHuman 历史记录 `caller/cancel`、无答案，DSH 记录 `ASK_ABORTED` 和用户中止。[AskHuman 证据](../../src-tauri/target/dsh-beta/telegram-live.cpHkr0/askhuman-evidence.jsonl) · [DSH 证据](../../src-tauri/target/dsh-beta/telegram-live.cpHkr0/dsh-evidence.jsonl)
+- 待完成：macOS x64／arm64 与 iOS 的托管 CI（当前 fork 无运行器），以及非本机平台与其他渠道分项验收。
 
 ## 共享接管设置（2026-12-03）
 

@@ -1451,11 +1451,10 @@ iOS App 双架构模拟器编译、前端类型检查、Clippy 与编译器生�
 
 ## Beta：DSH 授权、只读状态与候选验收
 
-2026-12-02 按 [`docs/plans/dsh-beta-handoff.md`](plans/dsh-beta-handoff.md) 在主工作树实施 Beta。设置卡、只读 Watch、托盘与 Agent 控制台入口、`dshWatchVersion` 能力协商和 DSH 专项 CI 已落地。`pnpm test`、DSH 相关 Rust 测试 16 项、隔离冒烟 36 项（官方 Node `24.21.0`、固定 DSH `0.2.2-rc.5`）通过。私有 Sway 已验证托盘子菜单和只读控制台；设置卡在重建候选上原生打开且命令路由正常，原生授予／撤销受 headless 指针能力限制，由组件测试和浏览器渲染检查覆盖。
+2026-12-02 按 [`docs/plans/dsh-beta-handoff.md`](plans/dsh-beta-handoff.md) 在主工作树实施 Beta。设置卡、只读 Watch、托盘与 Agent 控制台入口、`dshWatchVersion` 能力协商和 DSH 专项 CI 已落地。`pnpm test`、DSH 相关 Rust 测试 16 项、隔离冒烟 36 项（官方 Node `24.21.0`、固定 DSH `0.2.2-rc.5`）通过。私有 Sway 已验证托盘子菜单和只读控制台。Minos 隔离 X11 中的原生设置卡已通过鼠标选择 profile、授予和撤销；独立 CLI 复核了同一绑定的授权变化。
 
 - [x] 候选 `4581ab6f` 推送到 `dsh-beta-ci`。DSH bundle 单测 41/41、打包 12 个文件、Linux 26 项隔离冒烟、Windows x64 构建与测试通过；Nix CI 通过。桌面 CI 的 macOS x64／arm64 与 iOS 作业三次都没有分配到运行器；`macos-14` 最小探测也同样被取消，确认是该 fork 没有可用 macOS 运行器。
 - [ ] macOS x64／arm64 与 iOS 托管 CI 仍待可用的 GitHub macOS 运行器；当前 fork 未分配。
-- [ ] 用独立测试 bot 重验真实 Telegram 问答与撤卡；本机当前没有可用的独立 Dev 渠道预设。
 - [x] 桌面自然结束确认卡：私有 Sway + 真实 DSH headless + mock LLM；Continue 后同回合续跑，第二张卡 End 结束，history 两条 popup 记录。
 - [ ] 非本机平台与渠道分项验收：macOS、iOS、Windows、PTC、ACP、headless、远程 Host，以及 Slack／飞书／钉钉的 DSH 真机闭环。
 - [ ] 后续能力：远程主动 Stop、任意时点插话、新建／Fork、审批、定时题、附件、`show_last` 精确查询、`whats_next` 任务交接和 `todo_*` 项目归属。
