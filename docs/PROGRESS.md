@@ -1469,4 +1469,5 @@ iOS App 双架构模拟器编译、前端类型检查、Clippy 与编译器生�
 - 已验：DSH bundle 单测 45 项、36 项隔离冒烟（新插件＋新候选二进制，含 Watch 与旧版本回退）、`pnpm test` 155 文件 2338 项、`cargo clippy --all-targets -D warnings` 与 `dsh`／`takeover`／`settings`／`watch` 过滤的 Rust 测试通过。隔离 DSH Web 与原生设置窗口实测双向保存：Web 页写「全部」后原生卡显示「Takeover · All sessions」，通过桌面 Daemon 的真实设置接口保存「指定会话」后，profile 补丁只剩所选会话；版本冲突与撤权分别返回 `conflict` 与 `notAuthorized`。
 - 已验生效语义：桌面保存后运行中的 Host 立即按新范围处理，Watch 在同一连接、同一绑定下重过滤；关闭接管保留已保存范围且 Host 保持连接，空范围报告零会话且不路由。
 - 桌面会话弹窗验收：隔离 Cordis Host 注入 174 条会话和两个同名工作区，原生 Linux 窗口验证加载更多、搜索最旧会话、仅看已选和保存。按「确认选择」时 Host 配置未变，按「保存并应用」后补丁包含两条勾选的会话。旧设置通道仍可读写。插件 46 项、桥接冒烟 36 项、前端 2342 项及 Rust 定向测试和 Clippy 通过。
-- [ ] 未做：把该候选部署到日用 Minos profile，以及 macOS／Windows 与远程 Host 的同类验收。
+- [x] 2026-12-04 部署到 Minos 日用环境：`6a08bbfa` 的 Nix 包按日用 nixpkgs 重建后以单包覆盖激活，闭包差异只有 `askhuman`。日用 daemon 与 GUI host 已换新（fp `643640ff`），`Status` 协商 `dshSettingsVersion`／`dshSettingsCatalogVersion`，profile `web` 仍授权同一绑定并接管原会话；`@askhuman/dsh 0.2.1` 装入日用 profile 后 Host 重连，Web 插件页的配置入口已注册。这次激活只改 AskHuman：`/dotnix` 仍把 `inputs.askhuman` 钉在发布版，重新 `nixos-rebuild switch` 会退回该版本。
+- [ ] 未做：macOS／Windows 与远程 Host 的同类验收。
