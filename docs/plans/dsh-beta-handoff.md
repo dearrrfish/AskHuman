@@ -13,7 +13,7 @@
 
 | 入口 | 提案 |
 |---|---|
-| AskHuman 设置 → Agents → DeepSeek Harness | 专用卡片选择本机 DSH profile、查看／授予／撤销授权。分别呈现本机授权、Host 连接与实际接管能力，Host 状态缺失时显示未连接或未知。 |
+| AskHuman 设置 → Agents → DeepSeek Harness | 专用卡片选择本机 DSH profile、查看／授予／撤销授权。分别呈现本机授权、Host 连接与实际接管能力，Host 状态缺失时显示未连接或未知。2026-12-03 起该卡同时编辑提问接管范围与回合结束确认，与 DSH 插件页共用 Host 保存的同一份配置。 |
 | DSH Web → 插件 → AskHuman → 配置 | 复用原生插件配置，包含 `executable`、`enabled`、`confirmStop` 和 `sessionIds`。插件启用与问答启用分开。`confirmStop` 默认关闭。省略 `sessionIds` 覆盖符合条件的会话，空数组覆盖零会话。 |
 | AskHuman 托盘 → Agent 状态／控制台 | 只读 Watch 仍是提案。展示已授权 DSH 会话的运行、待输入、空闲、断连及控制台入口。仅接入 DSH 时也应有入口。检查撤权、停用、重连和旧连接状态失效。 |
 
@@ -42,6 +42,16 @@ Beta 已在主工作树实施，Alpha 基线仍保留在同一候选内。
 - 候选 `4581ab6f` 已推送到公开 fork 的 `dsh-beta-ci`。桌面 CI [run 46865604972](https://github.com/dearrrfish/AskHuman/actions/runs/46865604972) 中，DSH bundle 单测 41/41、打包 12 个文件、Linux 26 项隔离冒烟、Windows x64 构建与测试通过；macOS x64／arm64 与 iOS 作业三次都没有分配到运行器，未执行任何步骤；另用 `macos-14` 最小探测工作流复现同样结果，确认是该 fork 没有可用 macOS 运行器，而不是 `macos-26` 标签问题。Nix CI [run 46865614796](https://github.com/dearrrfish/AskHuman/actions/runs/46865614796) 通过。
 - 桌面自然结束确认卡已在本机私有 Sway、真实 DSH headless 和 mock LLM 上验证：第一张卡选择 Continue 后同一回合继续，第二张卡选择 End 后结束；AskHuman history 有两条 `popup` 记录，证据在 `src-tauri/target/dsh-beta/ui-stop-SRQsKn/`。
 - 待完成：macOS x64／arm64 与 iOS 的托管 CI（当前 fork 无运行器）；用独立测试 bot 重验真实 Telegram；非本机平台与渠道分项验收。
+
+## 共享接管设置（2026-12-03）
+
+提问接管不再只能在 `cordis.patch.yml` 里改。AskHuman 设置卡和 DSH 插件页使用同一份 Host 保存的配置，任一侧保存后另一侧读到相同结果。
+
+- 界面：两侧都是「提问接管」[关闭｜指定会话｜全部]、会话范围选择、「回合结束确认」和「保存并应用」。DSH 插件页把程序路径移入折叠的「高级设置」。关闭保留已保存的范围；指定范围为空表示接管零个会话，不会退化成全部。
+- 保存通路：桌面经已授权的本机连接协商 `dshSettingsVersion`，由 Daemon 转发给 Host；Host 用 `ctx.settings.mutate` 以读取时版本做冲突校验并写入 profile 补丁。桌面只写 `enabled`、`sessionIds`、`confirmStop` 三个字段，`executable` 仍归插件页。
+- 会话候选：桌面选择弹窗通过 Host 搜索并分批读取未按接管范围过滤的会话，排除子 Agent、待迁移会话和非本机路径。搜索覆盖标题、工作区、路径和会话 ID，并按 DSH 工作区身份分组。确认弹窗只更新设置草稿，「保存并应用」才写入 Host。DSH Web 继续使用自己的会话目录。只读 Watch 使用接管范围过滤后的状态。
+- 失效语义：版本冲突返回 `conflict` 并保留草稿，需要显式重读；可能已派发的写入在连接中断时返回 `uncertain`，不自动重试，也不回传旧数据。
+- 兼容：`dshWatchVersion` 与 `dshSettingsVersion` 各自协商，IPC 协议号不变。会话搜索分页另以 `dshSettingsCatalogVersion: 1` 协商设置通道第 2 版，旧设置通道继续提供最多 128 条候选。旧 Host 没有设置能力时插件页仍可编辑，桌面显示「在 Harness 中管理」。
 
 ## 依据
 

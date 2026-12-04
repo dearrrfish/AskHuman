@@ -166,6 +166,56 @@ pub(crate) async fn set_authorized(
     Ok(profile(profile_dir, available, binding).await)
 }
 
+pub(crate) async fn takeover(
+    profile_dir: String,
+    change: Option<serde_json::Value>,
+    catalog: Option<serde_json::Value>,
+) -> super::takeover::Reply {
+    use super::takeover::{DesktopRequest, Error};
+
+    if change.is_some() && crate::development::routing::require_config_writes().is_err() {
+        return Err(Error::NotAuthorized);
+    }
+    if change.is_some() && catalog.is_some() {
+        return Err(Error::InvalidConfig);
+    }
+    let change = change
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| Error::InvalidConfig)?;
+    let catalog = catalog
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| Error::InvalidConfig)?;
+    let permit = tokio::task::spawn_blocking(move || {
+        let permissions = Permissions::local();
+        let bindings = permissions.read().ok()?;
+        let (path, available, _) = resolve_profile(&profile_dir, &bindings).ok()?;
+        let permit = permissions.permit(&path).ok()??;
+        (available && permit.profile_dir == path).then_some(permit)
+    })
+    .await
+    .map_err(|_| Error::HostUnavailable)?
+    .ok_or(Error::NotAuthorized)?;
+    let writing = change.is_some();
+    let result = crate::client::dsh_bridge::settings_takeover(DesktopRequest {
+        permit: permit.clone(),
+        change,
+        catalog,
+    })
+    .await;
+    if !Permissions::local().is_current(&permit).unwrap_or(false) {
+        return Err(
+            if writing && matches!(result, Ok(_) | Err(Error::Uncertain)) {
+                Error::Uncertain
+            } else {
+                Error::NotAuthorized
+            },
+        );
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

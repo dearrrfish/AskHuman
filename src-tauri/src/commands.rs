@@ -4045,6 +4045,23 @@ pub(crate) async fn dsh_settings_set_authorized(
 }
 
 #[tauri::command]
+pub(crate) async fn dsh_settings_takeover(
+    window: tauri::WebviewWindow,
+    profile_dir: String,
+    change: Option<serde_json::Value>,
+    catalog: Option<serde_json::Value>,
+) -> Result<crate::dsh_bridge::takeover::Snapshot, String> {
+    if window.label() != "settings" {
+        return Err(crate::dsh_bridge::takeover::Error::NotAuthorized
+            .as_str()
+            .into());
+    }
+    crate::dsh_bridge::settings::takeover(profile_dir, change, catalog)
+        .await
+        .map_err(|error| error.as_str().to_owned())
+}
+
+#[tauri::command]
 pub async fn agent_profile_add(
     app: tauri::AppHandle,
     agent: String,

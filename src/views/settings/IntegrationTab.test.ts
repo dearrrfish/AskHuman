@@ -132,12 +132,12 @@ describe("IntegrationTab", () => {
     const { wrapper, context } = mountAgent(agentDefinition("cursor", true), modeStatus());
     context.config.value = settings().config;
     await nextTick();
-    expect(wrapper.get(".agent-details").element.lastElementChild?.id).toBe("collaboration-cursor");
+    expect(wrapper.get("#integration-cursor .agent-details").element.lastElementChild?.id).toBe("collaboration-cursor");
     expect(wrapper.get(".collab-summary").text()).toBe("Collaboration style · Follow default (Aligned)");
     expect(wrapper.get("#collaboration-cursor").isVisible()).toBe(false);
     await wrapper.get('[data-testid="agent-details-toggle-cursor"]').trigger("click");
     expect(context.agentExpanded.value.cursor).toBe(true);
-    expect(wrapper.get(".agent-details").attributes("style") ?? "").not.toContain("display: none");
+    expect(wrapper.get("#integration-cursor .agent-details").attributes("style") ?? "").not.toContain("display: none");
     expect(wrapper.find(".collab-summary").exists()).toBe(false);
     wrapper.unmount();
   });

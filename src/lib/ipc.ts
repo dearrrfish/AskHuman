@@ -498,6 +498,46 @@ export const dshSettingsStatus = (profileDir: string | null) =>
 export const dshSettingsSetAuthorized = (profileDir: string, authorized: boolean) =>
   invoke<DshSettingsProfile>("dsh_settings_set_authorized", { profileDir, authorized });
 
+export interface DshTakeoverConfig {
+  enabled: boolean;
+  sessionIds: string[] | null;
+  confirmStop: boolean;
+}
+
+export interface DshTakeoverChange {
+  revision: string;
+  config: DshTakeoverConfig;
+}
+
+export interface DshTakeoverSession {
+  sessionId: string;
+  title?: string;
+  workspace?: string;
+  workspaceId?: string;
+  workspacePath?: string;
+}
+
+export interface DshTakeoverCatalogRequest {
+  query: string;
+  cursor?: string;
+  sessionIds?: string[];
+}
+
+export interface DshTakeoverSnapshot extends DshTakeoverChange {
+  sessions: DshTakeoverSession[];
+  nextCursor?: string;
+}
+
+export const dshSettingsTakeover = (
+  profileDir: string,
+  change: DshTakeoverChange | null,
+  catalog?: DshTakeoverCatalogRequest,
+) => invoke<DshTakeoverSnapshot>("dsh_settings_takeover", {
+  profileDir,
+  change,
+  ...(catalog === undefined ? {} : { catalog }),
+});
+
 export const agentPermissionSet = (agent: AgentId, enabled: boolean) =>
   invoke<void>("agent_permission_set", { agent, enabled });
 

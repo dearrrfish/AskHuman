@@ -1459,3 +1459,15 @@ iOS App 双架构模拟器编译、前端类型检查、Clippy 与编译器生�
 - [x] 桌面自然结束确认卡：私有 Sway + 真实 DSH headless + mock LLM；Continue 后同回合续跑，第二张卡 End 结束，history 两条 popup 记录。
 - [ ] 非本机平台与渠道分项验收：macOS、iOS、Windows、PTC、ACP、headless、远程 Host，以及 Slack／飞书／钉钉的 DSH 真机闭环。
 - [ ] 后续能力：远程主动 Stop、任意时点插话、新建／Fork、审批、定时题、附件、`show_last` 精确查询、`whats_next` 任务交接和 `todo_*` 项目归属。
+
+## DSH 共享提问接管设置
+
+2026-12-03 起，提问接管范围与回合结束确认可以在 AskHuman 设置里改，不再要求手改 `cordis.patch.yml`。AskHuman 设置卡与 DSH 插件页读写同一份 Host 配置。
+
+- 两侧界面：提问接管 [关闭｜指定会话｜全部]、会话范围选择、回合结束确认、保存并应用。DSH 插件页把程序路径移入折叠的高级设置。关闭保留已保存范围，指定范围为空表示零会话。
+- 保存通路：桌面经本机连接协商 `dshSettingsVersion`，Daemon 转发给 Host，Host 以 `ctx.settings.mutate` 按读取版本校验后写入 profile 补丁。桌面只写 `enabled`、`sessionIds`、`confirmStop`；`executable` 仍由插件页管理。冲突返回 `conflict` 并保留草稿，中断返回 `uncertain` 且不自动重试。
+- 会话候选：桌面通过独立弹窗按 DSH 工作区分组和搜索，Host 分页读取未按接管范围过滤的会话，与只读 Watch 分开。旧 Host 保留仅搜索已加载列表的兼容模式。配置档下拉框使用可见标签，卡片使用 DSH 官方 Web 图标。
+- 已验：DSH bundle 单测 45 项、36 项隔离冒烟（新插件＋新候选二进制，含 Watch 与旧版本回退）、`pnpm test` 155 文件 2338 项、`cargo clippy --all-targets -D warnings` 与 `dsh`／`takeover`／`settings`／`watch` 过滤的 Rust 测试通过。隔离 DSH Web 与原生设置窗口实测双向保存：Web 页写「全部」后原生卡显示「Takeover · All sessions」，通过桌面 Daemon 的真实设置接口保存「指定会话」后，profile 补丁只剩所选会话；版本冲突与撤权分别返回 `conflict` 与 `notAuthorized`。
+- 已验生效语义：桌面保存后运行中的 Host 立即按新范围处理，Watch 在同一连接、同一绑定下重过滤；关闭接管保留已保存范围且 Host 保持连接，空范围报告零会话且不路由。
+- 桌面会话弹窗验收：隔离 Cordis Host 注入 174 条会话和两个同名工作区，原生 Linux 窗口验证加载更多、搜索最旧会话、仅看已选和保存。按「确认选择」时 Host 配置未变，按「保存并应用」后补丁包含两条勾选的会话。旧设置通道仍可读写。插件 46 项、桥接冒烟 36 项、前端 2342 项及 Rust 定向测试和 Clippy 通过。
+- [ ] 未做：把该候选部署到日用 Minos profile，以及 macOS／Windows 与远程 Host 的同类验收。

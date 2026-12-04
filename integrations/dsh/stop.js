@@ -29,7 +29,7 @@ function isArmedGoal(goal) {
   return goal?.phase === 'active' && goal.activation === 'armed'
 }
 
-export function registerStopConfirmation(ctx, request, stopped) {
+export function registerStopConfirmation(ctx, requestFor, stopped) {
   const turns = new WeakMap()
   const waiting = new WeakMap()
 
@@ -77,14 +77,15 @@ export function registerStopConfirmation(ctx, request, stopped) {
     const canConfirm = () => !hasQueuedInput(agent) && !isArmedGoal(ctx.get('goals')?.get(agent))
     const superseded = new AbortController()
     try {
-      if (!canConfirm()) {
+      const request = requestFor(agent)
+      if (request === undefined || !canConfirm()) {
         return
       }
       state.askedStep = assistant.step
       waiting.set(agent, superseded)
       const waitSignal = AbortSignal.any([signal, stopped, superseded.signal, AbortSignal.timeout(STOP_WAIT_MS)])
       const detail = preview(assistant.message.content)
-      const outcome = await request(agent, [{ id: 'confirm-stop', question: copy.question,
+      const outcome = await request([{ id: 'confirm-stop', question: copy.question,
         ...(detail === '' ? {} : { detail }), options: [{ label: copy.resume }, { label: copy.end }],
         multiSelect: false }], waitSignal)
       if (waitSignal.aborted || outcome.status !== 'answer' || agent.session !== session

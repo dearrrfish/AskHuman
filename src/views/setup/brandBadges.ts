@@ -13,6 +13,7 @@ import codexSvg from "../../../ios/Tools/agent-logos/codex.svg?raw";
 import cursorSvg from "../../../ios/Tools/agent-logos/cursor.svg?raw";
 import grokSvg from "../../../ios/Tools/agent-logos/grok.svg?raw";
 import piSvg from "../../../ios/Tools/agent-logos/pi.svg?raw";
+import dshSvg from "./logos/deepseek-harness.svg?raw";
 import dingtalkSvg from "./logos/dingtalk.svg?raw";
 import feishuSvg from "./logos/feishu.svg?raw";
 import phoneSvg from "./logos/phone.svg?raw";
@@ -81,6 +82,11 @@ export const BADGES: Readonly<Record<string, BadgeSpec>> = {
     tile: WHITE,
     hairline: DARK_HAIRLINE,
     mark: { svg: antigravitySvg, scale: 0.62 },
+  },
+  dsh: {
+    tile: WHITE,
+    hairline: DARK_HAIRLINE,
+    mark: { svg: dshSvg, scale: 0.7 },
   },
   // Remote channels
   telegram: {

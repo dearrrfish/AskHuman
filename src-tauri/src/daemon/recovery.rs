@@ -24,6 +24,8 @@ pub fn capabilities() -> Value {
         "maxSchema": SCHEMA_VERSION,
         "dshBridgeVersion": crate::dsh_bridge::VERSION,
         "dshWatchVersion": crate::dsh_bridge::presence::VERSION,
+        "dshSettingsVersion": crate::dsh_bridge::takeover::VERSION,
+        "dshSettingsCatalogVersion": crate::dsh_bridge::takeover::CATALOG_VERSION,
     })
 }
 static DAEMON_GENERATION: AtomicUsize = AtomicUsize::new(0);

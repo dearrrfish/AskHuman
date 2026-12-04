@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFile, realpath } from 'node:fs/promises'
+import { delimiter, dirname } from 'node:path'
 import { PassThrough, Readable } from 'node:stream'
 import test from 'node:test'
 import { applyBridge } from '../router.js'
@@ -14,14 +15,15 @@ class ManagedSubprocess {
   constructor(helper, { missing, capabilities = { dshBridgeVersion: 1 } }) {
     this.helper = helper
     this.missing = missing
+    this.lookups = []
     this.capabilities = capabilities
     this.spawns = []
     this.frames = []
     this.terminations = 0
   }
 
-  async resolveExecutable(path) {
-    assert.equal(path, executable)
+  async resolveExecutable(command, env) {
+    this.lookups.push({ command, env })
     if (this.missing) {
       throw new Error('missing executable')
     }
@@ -81,7 +83,8 @@ function host(helper, config = {}, patch = {}) {
     effect: register => effects.push(register()),
     ...patch.ctx,
   }
-  applyBridge(ctx, { executable, enabled: true, ...config })
+  const options = { executable, enabled: true, confirmStop: false, ...config }
+  applyBridge(ctx, { getExecutable: () => options.executable, getTakeover: options.getTakeover ?? (() => options) })
   const next = () => {
     nativeCount++
     return Promise.resolve(nativeAnswer)
@@ -106,6 +109,72 @@ async function ready(read, emit) {
   assert.deepEqual({ ...ask, operationId: fixture.ask.operationId }, fixture.ask)
   return ask.operationId
 }
+
+test('automatic discovery only searches absolute Host PATH entries', async () => {
+  const original = process.env.PATH
+  const otherCase = process.env.Path
+  const directory = dirname(resolvedExecutable)
+  try {
+    if (process.platform !== 'win32') {
+      // Unix can have both keys. Set the differently cased one first.
+      delete process.env.PATH
+      process.env.Path = directory
+    }
+    process.env.PATH = ['', '.', 'relative-bin', directory].join(delimiter)
+    const auto = host(async ({ read, emit }) => {
+      assert.deepEqual(await read(), fixture.check)
+      emit(fixture.rejected)
+    }, { executable: '' })
+    assert.deepEqual(await auto.request(), nativeAnswer)
+    assert.equal(auto.subprocess.lookups[0].command, 'AskHuman')
+    assert.equal(auto.subprocess.lookups[0].env.PATH, directory)
+    assert.deepEqual(auto.subprocess.frames, [fixture.check])
+
+    process.env.PATH = ['', '.', 'relative-bin'].join(delimiter)
+    const missing = host(undefined, { executable: undefined })
+    assert.deepEqual(await missing.request(), nativeAnswer)
+    assert.equal(missing.nativeCount, 1)
+    assert.deepEqual(missing.subprocess.lookups, [])
+    assert.deepEqual(missing.subprocess.spawns, [])
+  } finally {
+    if (original === undefined) {
+      delete process.env.PATH
+    } else {
+      process.env.PATH = original
+    }
+    if (process.platform !== 'win32') {
+      if (otherCase === undefined) {
+        delete process.env.Path
+      } else {
+        process.env.Path = otherCase
+      }
+    }
+  }
+})
+
+test('changing takeover scope affects new requests without withdrawing an accepted question', async () => {
+  let config = { enabled: true, sessionIds: [fixture.ask.sessionId] }
+  const { promise: accepted, resolve: markAccepted } = Promise.withResolvers()
+  const { promise: answered, resolve: answer } = Promise.withResolvers()
+  const harness = host(async ({ read, emit }) => {
+    const id = await ready(read, emit)
+    emit(withOperation(fixture.accepted, id))
+    markAccepted()
+    await answered
+    emit(withOperation(fixture.answer, id))
+    await read()
+  }, { getTakeover: () => config })
+  const pending = harness.request()
+  await accepted
+  config = { enabled: false, sessionIds: config.sessionIds }
+  assert.deepEqual(await harness.request(), nativeAnswer)
+  config = { enabled: true, sessionIds: [] }
+  assert.deepEqual(await harness.request(), nativeAnswer)
+  answer()
+  assert.notDeepEqual(await pending, nativeAnswer)
+  assert.equal(harness.nativeCount, 2)
+  assert.equal(harness.subprocess.lookups.length, 1)
+})
 
 test('preflight rejection, legacy executable and missing program delegate exactly once', async t => {
   await t.test('explicit rejection', async () => {
@@ -136,6 +205,7 @@ test('preflight rejection, legacy executable and missing program delegate exactl
     const harness = host(undefined, {}, { missing: true })
     assert.deepEqual(await harness.request(), nativeAnswer)
     assert.equal(harness.nativeCount, 1)
+    assert.deepEqual(harness.subprocess.lookups.map(({ command }) => command), [executable])
     assert.equal(harness.subprocess.spawns.length, 0)
   })
 })

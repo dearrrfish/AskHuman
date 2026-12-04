@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 pub(crate) mod presence;
 pub(crate) mod settings;
+pub(crate) mod takeover;
 
 pub(crate) const VERSION: u32 = 1;
 pub(crate) const MAX_FRAME_BYTES: usize = 64 * 1024;
@@ -37,6 +38,11 @@ pub(crate) enum Input {
         snapshot: presence::Snapshot,
     },
     WatchSnapshot(presence::Snapshot),
+    Settings {
+        version: u32,
+        profile_dir: String,
+    },
+    SettingsResult(takeover::HostResult),
     Cancel {
         operation_id: Id,
     },
@@ -94,7 +100,7 @@ pub(crate) struct FinalAnswer {
     pub custom: Option<String>,
 }
 
-pub(crate) fn frame(message: &Output) -> io::Result<Vec<u8>> {
+pub(crate) fn frame(message: &impl Serialize) -> io::Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec(message)?;
     if bytes.len() >= MAX_FRAME_BYTES {
         return Err(io::Error::new(
@@ -397,7 +403,7 @@ pub(crate) struct Origin {
     digest: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Permit {
     pub profile_dir: String,
@@ -431,6 +437,11 @@ fn require_private(_metadata: &fs::Metadata) -> Result<()> {
 impl Permissions {
     pub(crate) fn local() -> Self {
         Self(crate::paths::config_dir().join("state/dsh-bridge"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn in_directory(directory: &Path) -> Self {
+        Self(directory.join("dsh-bridge"))
     }
 
     fn require_private_directory(&self) -> Result<()> {
@@ -507,11 +518,16 @@ impl Permissions {
             }))
     }
 
-    /// Serialize the daemon's final permission read and durable admission with public mutations.
+    pub(crate) fn is_current(&self, permit: &Permit) -> Result<bool> {
+        Ok(
+            canonical_directory(&permit.profile_dir)? == permit.profile_dir
+                && self.matches(permit)?,
+        )
+    }
+
+    /// Serialize admission with public permission mutations.
     pub(crate) fn admit(&self, permit: &Permit) -> Result<Option<crate::file_lock::FileLock>> {
-        if canonical_directory(&permit.profile_dir)? != permit.profile_dir
-            || !self.matches(permit)?
-        {
+        if !self.is_current(permit)? {
             return Ok(None);
         }
         let Some(lock) = crate::file_lock::FileLock::try_exclusive(&self.0.join("bindings.lock"))?

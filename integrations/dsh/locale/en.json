@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "AskHuman",
-    "description": "Answer eligible Harness questions from the AskHuman desktop popup or a configured channel. Set enabled and confirmStop to true in the profile’s cordis.patch.yml to continue, give a follow-up instruction or end when the agent is ready to stop. Follow the setup instructions to register the profile, set the absolute AskHuman path and choose the sessions it covers. Timed questions, plan reviews and approvals stay in Harness."
+    "description": "Answer eligible Harness questions in the AskHuman desktop popup or a configured channel. Grant local access to your Harness profile, then open this component's settings here or in AskHuman Settings to choose which sessions AskHuman handles and whether it asks for confirmation at the end of a turn. Timed questions, plan reviews, and approvals stay in Harness."
   }
 }

@@ -88,6 +88,12 @@ pub struct StatusInfo {
     /// The read-only DSH watch link is negotiated on its own connection.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub dsh_watch_version: u32,
+    /// Settings roles switch to a separate bounded exchange after Status negotiation.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub dsh_settings_version: u32,
+    /// Catalog requests use a v2 Settings link only after this capability is advertised.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub dsh_settings_catalog_version: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dsh_profiles: Vec<crate::dsh_bridge::presence::ProfileStatus>,
     /// A verification client must reject a peer that would ignore its isolation metadata.
@@ -618,6 +624,11 @@ pub enum ClientMsg {
         version: u32,
         permit: crate::dsh_bridge::Permit,
         snapshot: crate::dsh_bridge::presence::Snapshot,
+    },
+    /// Sent only on a socket whose Status reply advertised the settings version.
+    DshSettings {
+        version: u32,
+        role: crate::dsh_bridge::takeover::Role,
     },
     CodexDesktop {
         operation: crate::codex_desktop::Operation,
@@ -1373,6 +1384,8 @@ mod tests {
             recovery_version: 0,
             dsh_bridge_version: 0,
             dsh_watch_version: 0,
+            dsh_settings_version: 0,
+            dsh_settings_catalog_version: 0,
             dsh_profiles: Vec::new(),
             development_verification_version: 1,
             development_remote_outlets: vec![],

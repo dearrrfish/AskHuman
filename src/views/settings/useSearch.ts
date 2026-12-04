@@ -113,11 +113,13 @@ export function useSettingsSearch(deps: {
     ]);
     windowMode.extra.push("sidebar", "merged", "independent", "window mode", "弹窗模式", "作答窗口");
     const dsh = e("integration", "settings.integration.dsh.title", [
-      "settings.integration.dsh.description",
+      "settings.integration.dsh.knownProfiles",
       "settings.integration.dsh.profileDirectory",
       "settings.integration.dsh.authorization",
       "settings.integration.dsh.connection",
       "settings.integration.dsh.takeover",
+      "settings.integration.dsh.mode.specific",
+      "settings.integration.dsh.confirmStop",
     ]);
     dsh.extra.push("DSH", "DeepSeek Harness profile");
     const list: SearchEntry[] = [

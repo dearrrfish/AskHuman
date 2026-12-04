@@ -1,6 +1,8 @@
 import { addAbortListener } from 'node:events'
 import { realpath, stat } from 'node:fs/promises'
+import { delimiter, isAbsolute } from 'node:path'
 import { encodeFrame, hasFields, isIdentity, mapAnswers, readFrames, VERSION } from './protocol.js'
+import { SETTINGS_CATALOG_VERSION, SETTINGS_VERSION } from './takeover.js'
 
 const HANDSHAKE_MS = 5000
 const CAPABILITY_MS = 3000
@@ -118,7 +120,20 @@ function spawnHelper(subprocess, command, argument, profileDir, env, stdin) {
 
 async function checkExecutable(subprocess, executable, profileDir, env, signal, capability = 'dshBridgeVersion', version = VERSION) {
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(CAPABILITY_MS)])
-  const command = await beforeAbort(subprocess.resolveExecutable(executable, env, deadline), deadline)
+  let lookupEnv = env
+  if (!executable) {
+    // The provider resolves empty and relative PATH entries against the Host cwd.
+    // Skip entries that implicitly search the current workspace.
+    const path = env.PATH ?? (process.platform === 'win32'
+      ? Object.entries(env).find(([name]) => name.toUpperCase() === 'PATH')?.[1]
+      : undefined)
+    const directories = path?.split(delimiter).filter(isAbsolute)
+    if (!directories?.length) {
+      return undefined
+    }
+    lookupEnv = { ...env, PATH: directories.join(delimiter) }
+  }
+  const command = await beforeAbort(subprocess.resolveExecutable(executable || 'AskHuman', lookupEnv, deadline), deadline)
   const canonical = await beforeAbort(realpath(command), deadline)
   const initial = await beforeAbort(stat(canonical, { bigint: true }), deadline)
   deadline.throwIfAborted()
@@ -147,7 +162,7 @@ async function checkExecutable(subprocess, executable, profileDir, env, signal, 
       || current.size !== initial.size || current.mtimeNs !== initial.mtimeNs || current.ctimeNs !== initial.ctimeNs) {
       return undefined
     }
-    return canonical
+    return { command: canonical, capabilities: frame.value }
   } finally {
     if (!finished) {
       await closeHelper({ handle, stdout })
@@ -155,17 +170,60 @@ async function checkExecutable(subprocess, executable, profileDir, env, signal, 
   }
 }
 
-export async function runPresence({ subprocess, executable, profileDir, updates, snapshot, signal, version }) {
+async function runTakeover({ subprocess, command, profileDir, env, signal, version, editTakeover, disconnected }) {
+  const handle = spawnHelper(subprocess, command, '__dsh-bridge', profileDir, env, 'pipe')
+  const { stdin, stdout } = handle
+  let ready = false
+  try {
+    stdin?.on('error', () => {})
+    if (!stdin || !stdout) {
+      return
+    }
+    const read = bridgeReader(stdout)
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(HANDSHAKE_MS)])
+    await writeLine(stdin, encodeFrame({ type: 'settings', version, profileDir }), deadline)
+    ready = (await read(deadline))?.type === 'settingsReady'
+    if (!ready) {
+      return
+    }
+    while (!signal.aborted) {
+      const frame = await read(signal)
+      if (!hasFields(frame, ['type', 'requestId', 'change', 'catalog']) || frame.type !== 'settingsRequest'
+        || (frame.catalog !== undefined && version !== SETTINGS_CATALOG_VERSION)
+        || typeof frame.requestId !== 'string' || !uuid.test(frame.requestId)) {
+        return
+      }
+      let result
+      try {
+        result = await beforeAbort(editTakeover(frame.change, signal, frame.catalog), signal)
+      } catch {
+        signal.throwIfAborted()
+        result = { error: 'hostUnavailable' }
+      }
+      await writeLine(stdin, encodeFrame({ type: 'settingsResult', requestId: frame.requestId, ...result }),
+        AbortSignal.any([signal, AbortSignal.timeout(HANDSHAKE_MS)]))
+    }
+  } finally {
+    await closeHelper({ handle, stdin, stdout, graceful: true })
+    if (ready && !signal.aborted) {
+      disconnected()
+    }
+  }
+}
+
+export async function runPresence({ subprocess, executable, profileDir, updates, snapshot, signal, version, editTakeover }) {
   const env = helperEnvironment()
-  const command = await checkExecutable(subprocess, executable, profileDir, env, signal, 'dshWatchVersion', version)
-  if (command === undefined) {
+  const verified = await checkExecutable(subprocess, executable, profileDir, env, signal, 'dshWatchVersion', version)
+  if (verified === undefined) {
     return 'disconnected'
   }
   signal.throwIfAborted()
+  const { command, capabilities } = verified
   const handle = spawnHelper(subprocess, command, '__dsh-bridge', profileDir, env, 'pipe')
   const { stdin, stdout } = handle
   const disconnected = new AbortController()
   const connection = AbortSignal.any([signal, disconnected.signal])
+  let settingsTask
   let result = 'disconnected'
   try {
     stdin?.on('error', () => {})
@@ -179,6 +237,13 @@ export async function runPresence({ subprocess, executable, profileDir, updates,
     const ready = await read(deadline)
     if (ready?.type !== 'watching') {
       return result
+    }
+    if (editTakeover !== undefined && capabilities.dshSettingsVersion === SETTINGS_VERSION) {
+      settingsTask = runTakeover({
+        subprocess, command, profileDir, env, signal: connection, editTakeover,
+        version: capabilities.dshSettingsCatalogVersion === 1 ? SETTINGS_CATALOG_VERSION : SETTINGS_VERSION,
+        disconnected: () => disconnected.abort(),
+      }).catch(() => {})
     }
     void read(connection).then(frame => {
       if (frame?.type === 'superseded') {
@@ -204,7 +269,7 @@ export async function runPresence({ subprocess, executable, profileDir, updates,
     }
   } finally {
     disconnected.abort()
-    await closeHelper({ handle, stdin, stdout, graceful: true })
+    await Promise.all([closeHelper({ handle, stdin, stdout, graceful: true }), settingsTask])
   }
   return result
 }
@@ -219,8 +284,8 @@ export async function runBridge({ subprocess, executable, profileDir, ask, signa
     const checkLine = encodeFrame({ type: 'check', version: VERSION, profileDir })
     const askLine = encodeFrame(ask)
     const env = helperEnvironment()
-    const command = await checkExecutable(subprocess, executable, profileDir, env, signal)
-    if (command === undefined) {
+    const verified = await checkExecutable(subprocess, executable, profileDir, env, signal)
+    if (verified === undefined) {
       log('unsupportedExecutable')
       return { status: 'fallback' }
     }
@@ -229,7 +294,7 @@ export async function runBridge({ subprocess, executable, profileDir, ask, signa
       return { status: 'aborted' }
     }
     const preflight = AbortSignal.any([signal, AbortSignal.timeout(HANDSHAKE_MS)])
-    handle = spawnHelper(subprocess, command, '__dsh-bridge', profileDir, env, 'pipe')
+    handle = spawnHelper(subprocess, verified.command, '__dsh-bridge', profileDir, env, 'pipe')
     stdin = handle.stdin
     stdout = handle.stdout
     stdin?.on('error', () => {})

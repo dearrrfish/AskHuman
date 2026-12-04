@@ -20,6 +20,7 @@ use crate::channels::Channel;
 use crate::client;
 use crate::config::AppConfig;
 use crate::dingtalk::router::DdRouter;
+use crate::dsh_bridge::takeover::{self, LinkVersion as SettingsLinkVersion};
 use crate::feishu::router::FsRouter;
 use crate::i18n::Lang;
 use crate::ipc::{
@@ -44,6 +45,7 @@ mod conn_slot;
 mod cursor_reports;
 mod detect;
 mod dsh_presence;
+mod dsh_settings;
 mod failure_confirmation;
 mod fork;
 mod inbound;
@@ -350,6 +352,7 @@ struct ServerState {
     /// Agent lifecycle registry (lifecycle tracking spec D3).
     agents: Arc<AgentRegistry>,
     dsh_presence: dsh_presence::Profiles,
+    dsh_settings: dsh_settings::Connections,
     agent_controls: crate::agents::control::ControlStore,
     /// Antigravity sub-agent conversations folded into the conversation that started them (spec
     /// D17). In memory only; found again from the transcripts after a restart.
@@ -464,6 +467,7 @@ fn test_state_with_hello_config(
         update: Mutex::new(Default::default()),
         agents: Arc::new(AgentRegistry::new()),
         dsh_presence: Default::default(),
+        dsh_settings: Default::default(),
         agent_controls: crate::agents::control::ControlStore::new(directory.join("controls")),
         antigravity_trees: Default::default(),
         interject: crate::agents::interject::InterjectStore::load_from(
@@ -1201,6 +1205,7 @@ async fn serve(
         update: Mutex::new(init_update_snapshot()),
         agents,
         dsh_presence: Default::default(),
+        dsh_settings: Default::default(),
         agent_controls: crate::agents::control::ControlStore::load(),
         antigravity_trees: Default::default(),
         failure_confirmations,
@@ -1249,6 +1254,7 @@ async fn serve(
                 if state.dsh_presence.refresh() {
                     broadcast_agents_state(&state);
                 }
+                state.dsh_settings.refresh();
                 recovery.repair_surfaces(&state).await;
                 if let Err(error) = cursor_reports::maintain(&state).await {
                     log(&format!("cannot retain Cursor away reports: {error}"));
@@ -1750,6 +1756,7 @@ enum Control {
         crate::dsh_bridge::Permit,
         crate::dsh_bridge::presence::Snapshot,
     ),
+    DshSettings(takeover::Role, SettingsLinkVersion),
     Submit(Box<TaskRequest>),
     SubmitConfirm(Box<ConfirmTask>),
     Gui(String),
@@ -1920,6 +1927,12 @@ async fn handle_conn(stream: Stream, state: Arc<ServerState>) {
         Control::DshWatch(permit, snapshot) => {
             dsh_presence::handle(reader, w, &state, permit, snapshot).await
         }
+        Control::DshSettings(role, version) => {
+            // Settings sockets do not keep the daemon alive or reset its idle clock.
+            state.active.fetch_sub(1, Ordering::SeqCst);
+            dsh_settings::handle(reader, w, &state, role, version).await;
+            return;
+        }
         Control::Submit(task) => handle_submit(*task, reader, w, &state).await,
         Control::SubmitConfirm(task) => handle_submit_confirm(*task, reader, w, &state).await,
         Control::Gui(token) => handle_gui(token, reader, w, &state).await,
@@ -2086,6 +2099,7 @@ fn assess_hello_staleness(
 async fn control_loop(reader: &mut Reader, w: &mut Writer, state: &Arc<ServerState>) -> Control {
     let mut dsh_negotiated = false;
     let mut dsh_watch_version = 0;
+    let mut dsh_settings_version: Option<SettingsLinkVersion> = None;
     loop {
         let msg: Option<ClientMsg> = match ipc::read_msg(reader).await {
             Ok(m) => m,
@@ -2117,6 +2131,15 @@ async fn control_loop(reader: &mut Reader, w: &mut Writer, state: &Arc<ServerSta
                     return Control::Closed;
                 }
                 return Control::DshWatch(permit, snapshot);
+            }
+            ClientMsg::DshSettings { version, role } => {
+                let Some(version) = SettingsLinkVersion::from_wire(version) else {
+                    return Control::PassiveClosed;
+                };
+                if !dsh_settings_version.is_some_and(|advertised| advertised >= version) {
+                    return Control::PassiveClosed;
+                }
+                return Control::DshSettings(role, version);
             }
             ClientMsg::CodexDesktop { operation } => {
                 let result = crate::codex_desktop::shared().execute(operation).await;
@@ -2373,6 +2396,8 @@ async fn control_loop(reader: &mut Reader, w: &mut Writer, state: &Arc<ServerSta
                         .recovery
                         .as_ref()
                         .map_or(0, |_| crate::dsh_bridge::presence::VERSION),
+                    dsh_settings_version: takeover::VERSION,
+                    dsh_settings_catalog_version: takeover::CATALOG_VERSION,
                     dsh_profiles: subs::dsh_profiles(state),
                     development_verification_version: crate::development::CAPABILITY_VERSION,
                     development_remote_outlets: with_ios(
@@ -2407,9 +2432,14 @@ async fn control_loop(reader: &mut Reader, w: &mut Writer, state: &Arc<ServerSta
                 };
                 let bridge = info.dsh_bridge_version;
                 let watch = info.dsh_watch_version;
+                let settings = SettingsLinkVersion::advertised(
+                    info.dsh_settings_version,
+                    info.dsh_settings_catalog_version,
+                );
                 let sent = ipc::write_msg(w, &ServerMsg::Status(info)).await.is_ok();
                 dsh_negotiated = sent && bridge != 0;
                 dsh_watch_version = if sent { watch } else { 0 };
+                dsh_settings_version = if sent { settings } else { None };
             }
             ClientMsg::Stop { force } => {
                 if force {

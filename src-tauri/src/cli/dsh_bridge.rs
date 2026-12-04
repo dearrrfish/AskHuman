@@ -3,7 +3,8 @@
 use crate::client::dsh_bridge::{self as client, Connection};
 use crate::daemon::recovery::{Call, Event, Outcome};
 use crate::dsh_bridge::{
-    self, canonical_directory, FinalAnswer, FinalStatus, Id, Input, Output, Permissions, VERSION,
+    self, canonical_directory, takeover, FinalAnswer, FinalStatus, Id, Input, Output, Permissions,
+    VERSION,
 };
 use anyhow::{bail, Result};
 use serde::Deserialize;
@@ -87,6 +88,13 @@ async fn serve(mut receive: mpsc::Receiver<io::Result<Option<Input>>>) {
             snapshot,
         })))) => {
             watch_presence(version, profile_dir, snapshot, receive).await;
+            return;
+        }
+        Ok(Some(Ok(Some(Input::Settings {
+            version,
+            profile_dir,
+        })))) => {
+            serve_settings(version, profile_dir, receive).await;
             return;
         }
         _ => {
@@ -242,6 +250,81 @@ async fn watch_presence(
             }
         }
     }
+}
+
+async fn serve_settings(
+    version: u32,
+    profile_dir: String,
+    mut receive: mpsc::Receiver<io::Result<Option<Input>>>,
+) {
+    use takeover::{Error, HostFrame, LinkVersion, Role};
+    use tokio::io::AsyncWriteExt;
+
+    let permissions = Permissions::local();
+    let Some(requested) = LinkVersion::from_wire(version) else {
+        return reject(Error::Unsupported.as_str());
+    };
+    let Ok(Some(permit)) = permissions.permit(&profile_dir) else {
+        return reject(Error::NotAuthorized.as_str());
+    };
+    let (mut reader, mut writer, version) =
+        match client::settings_connection(Role::Host, requested).await {
+            Ok(connection) => connection,
+            Err(error) => return reject(error.as_str()),
+        };
+    let Ok(frame) = dsh_bridge::frame(&permit) else {
+        return reject(Error::NotAuthorized.as_str());
+    };
+    let ready = tokio::time::timeout(takeover::HANDSHAKE_TIMEOUT, async {
+        writer.write_all(&frame).await?;
+        writer.flush().await?;
+        reader.read::<HostFrame>().await
+    });
+    match ready.await {
+        Ok(Ok(Some(HostFrame::SettingsReady))) => {}
+        Ok(Ok(Some(HostFrame::Rejected { reason, .. }))) => return reject(reason.as_str()),
+        _ => return reject(Error::HostUnavailable.as_str()),
+    }
+    if !permissions.is_current(&permit).unwrap_or(false) {
+        return reject(Error::NotAuthorized.as_str());
+    }
+    if write_settings_frame(&HostFrame::SettingsReady).is_err() {
+        return;
+    }
+
+    loop {
+        tokio::select! {
+            biased;
+            request = reader.read::<HostFrame>() => {
+                let Ok(Some(frame)) = request else { break };
+                let HostFrame::SettingsRequest { catalog, .. } = &frame else { break };
+                if !permissions.is_current(&permit).unwrap_or(false)
+                    || (catalog.is_some() && version == LinkVersion::V1)
+                    || write_settings_frame(&frame).is_err()
+                {
+                    break;
+                }
+            }
+            response = receive.recv() => {
+                let Some(Ok(Some(Input::SettingsResult(result)))) = response else { break };
+                if !permissions.is_current(&permit).unwrap_or(false) {
+                    break;
+                }
+                let Ok(frame) = dsh_bridge::frame(&result) else { break };
+                let sent = tokio::time::timeout(takeover::HANDSHAKE_TIMEOUT, async {
+                    writer.write_all(&frame).await?;
+                    writer.flush().await
+                }).await;
+                if !matches!(sent, Ok(Ok(()))) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn write_settings_frame(frame: &takeover::HostFrame) -> io::Result<()> {
+    write(&dsh_bridge::frame(frame)?)
 }
 
 async fn cancel(call: &Call) -> bool {

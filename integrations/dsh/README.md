@@ -5,9 +5,13 @@ AskHuman can answer eligible `ask_user_question` requests from the desktop popup
 ## Set up
 
 1. In the Web sidebar, open **Plugins → Add plugin**. Enter the absolute path to this directory (or to a packed tarball) and select **Install**, then **Enable now** if offered. Selecting the bundle makes its row available for configuration.
-2. In **AskHuman → Settings → Agents → DeepSeek Harness**, select the target profile, check its status, and click **Grant access**. If it is absent from the list, enter its absolute directory. `printf '%s\n' "$DSH_PROFILE_DIR"` in the target profile's shell prints that directory. The CLI equivalent is `AskHuman dsh enable --profile-dir <absolute-directory>`.
-3. In **DSH Web → Plugins → AskHuman → Configuration**, set **executable** to the absolute path of the installed AskHuman binary and turn on **enabled** to route questions. Set **sessionIds** to a list containing the target ID to start with one session. Omit the field for all eligible sessions, or save an empty list for zero sessions. **confirmStop** is optional and defaults to off. Plugin activation and question routing are separate controls.
-4. Ask a regular blocking question from an eligible session. Stop the turn in DSH to withdraw the pending AskHuman card. Use **Check status** in AskHuman Settings to see authorization, Host connection, and takeover availability. The tray and Agent Console show read-only session status for authorized profiles. A connected profile can report sessions while question routing is off.
+2. In **AskHuman → Settings → Agents → DeepSeek Harness**, use **DSH profile** to select the target profile, then open **Details** to grant access. If the profile is absent from the list, enter its absolute directory. `printf '%s\n' "$DSH_PROFILE_DIR"` in the target profile’s shell prints that directory. The CLI equivalent is `AskHuman dsh enable --profile-dir <absolute-directory>`.
+3. Set **Question takeover** in that card, or in **DSH Web → Plugins → AskHuman** by opening the AskHuman component's settings. Choose **Off**, **Selected sessions** or **All**, then click **Save and apply**. **All** includes future eligible sessions. With **Selected sessions** and an empty selection, questions stay in DSH. Choose **End-of-turn confirmation** to receive confirmation cards in the same sessions. Both pages use the Host’s saved configuration. Desktop editing requires an authorized, connected local Host and an AskHuman build with settings-bridge support.
+4. In the DSH plugin’s **Advanced settings**, choose **Automatic discovery** or enter an absolute path for **Specify manually**. Discovery searches absolute directories in the Host’s `PATH`. If the chosen executable is absent or incompatible, questions stay in DSH. Ask a regular blocking question from an eligible session to check delivery. Stop the turn in DSH to withdraw a pending card. The tray and Agent Console show read-only session status for authorized profiles.
+
+On desktop, **Choose sessions** opens a picker grouped by DSH workspace. Search by session title, workspace name, path or session ID, or show only selected sessions. The Host searches across all eligible sessions and loads results in pages. **Confirm selection** updates the draft in Settings. **Save and apply** sends the draft to the Host. With an older settings bridge, the picker indicates that search is limited to the available session list.
+
+For manual configuration in the profile’s `cordis.patch.yml`, use `enabled`, `sessionIds`, `confirmStop` and `executable`. Omitting `sessionIds` or setting it to `null` covers all eligible sessions, and `[]` covers zero. An omitted or empty `executable` uses discovery.
 
 Timed questions, approvals, plan reviews and unsupported batches follow the native DSH flow. Eligible batches contain up to 12 questions with up to 12 options each and use one selection mode. A reply can include selections and up to 8 KiB of plain text across the batch. Attachments, passage notes and todo actions are not available for these questions.
 
@@ -32,10 +36,13 @@ Switch off AskHuman in **Plugins** to disconnect the Host and cancel pending bri
 ## 中文设置
 
 1. 在 DSH Web 侧边栏打开 **插件 → 添加插件**，输入本目录（或打包后的 tarball）的绝对路径，安装并启用插件包。此时默认仍由 DSH 接收问题。
-2. 在 **AskHuman → 设置 → Agents → DeepSeek Harness** 选择目标 profile，查看状态并点击 **授予访问权限**。列表未找到时可填写绝对路径。在目标 profile 的 DSH shell 工具调用中执行 `printf '%s\n' "$DSH_PROFILE_DIR"` 可查看该路径。也可用 `AskHuman dsh enable --profile-dir <绝对目录>` 授权。
-3. 在 **DSH Web → 插件 → AskHuman → 配置** 中填写 `executable`（已安装 AskHuman 的绝对路径）并打开 `enabled`。可先将 `sessionIds` 限定为一个会话。省略该字段时覆盖符合条件的会话，空数组覆盖零会话。配置生效后，从该会话发起一次普通阻塞问答。「查看状态」会分别显示本机授权、Host 连接与问答接管能力。托盘和 Agent 控制台可以只读查看已授权 profile 内的会话状态。
-4. 设置 `confirmStop: true` 可启用结束确认，沿用 `enabled` 和 `sessionIds` 的作用范围。主 Agent 自然结束前，AskHuman 会把最后回复的摘录和确认卡发到已配置的渠道。选择「继续对话」或直接回复后续指令会在原回合继续，下次自然结束时可再次确认。选择「结束对话」或「跳过」即可关闭回合。在 Telegram 上，选择选项或回复文字后，还需点击「提交」。题面和选项使用 Harness Host 的区域设置，「提交」等渠道按钮使用 AskHuman 的语言设置。
-5. 已排队的 DSH 消息和已激活的 Goal 优先。等待期间发来新的 DSH 消息、点击停止或停用插件会撤回确认卡。离开或静音自动回复、没有可投递渠道、24 小时未回复时会放行。模型错误、输出截断、子 Agent 和工具主动结束的回合不发确认卡。设置 `confirmStop: false` 可单独关闭结束确认。在 **插件** 中关闭插件包后，可用 `dsh disable --profile-dir` 撤销本机登记。AskHuman 保留答复历史。
+2. 在 **AskHuman → 设置 → Agents → DeepSeek Harness** 的 **DSH 配置档** 下拉框选择目标配置档，打开 **详情** 并授予权限。列表未找到时可填写绝对路径。在目标 profile 的 DSH shell 工具调用中执行 `printf '%s\n' "$DSH_PROFILE_DIR"` 可查看该路径。也可用 `AskHuman dsh enable --profile-dir <绝对目录>` 授权。
+3. 在该设置卡，或 **DSH Web → 插件 → AskHuman** 中打开 AskHuman 组件的设置，配置 **提问接管**。选择 **关闭**、**指定会话** 或 **全部**，再点 **保存并应用**。全部包括今后创建的符合条件的会话。指定范围为空时，提问仍由 DSH 处理。两边共用 Host 保存的配置。桌面设置需要已授权、已连接的本机 Host，以及支持设置桥接的 AskHuman 版本。
+4. 在 DSH 插件的 **高级设置** 中，程序路径可选 **自动发现** 或 **手动指定**。自动发现只搜索 Host `PATH` 中的绝对目录。手动指定时填写程序的绝对路径。程序缺失或不兼容时，提问由 DSH 处理。配置生效后，可从接管范围内的会话发起普通阻塞问答。托盘和 Agent 控制台提供已授权 profile 的只读会话状态。
+5. 打开 **回合结束确认** 后，确认卡沿用同一会话范围。主 Agent 自然结束前，AskHuman 会把最后回复的摘录和确认卡发到已配置的渠道。选择「继续对话」或直接回复后续指令会在原回合继续，下次自然结束时可再次确认。选择「结束对话」或「跳过」即可关闭回合。在 Telegram 上，选择选项或回复文字后，还需点击「提交」。题面和选项使用 Harness Host 的区域设置，「提交」等渠道按钮使用 AskHuman 的语言设置。
+6. 已排队的 DSH 消息和已激活的 Goal 优先。等待期间发来新的 DSH 消息、点击停止或停用插件会撤回确认卡。离开或静音自动回复、没有可投递渠道、24 小时未回复时会放行。模型错误、输出截断、子 Agent 和工具主动结束的回合不发确认卡。设置 `confirmStop: false` 可单独关闭结束确认。在 **插件** 中关闭插件包后，可用 `dsh disable --profile-dir` 撤销本机登记。AskHuman 保留答复历史。
+
+在桌面点击 **选择会话** 可打开按 DSH 工作区分组的弹窗。可按会话标题、工作区、路径或会话 ID 搜索，也可仅看已选。Host 搜索全部符合条件的会话并分批返回结果。点击 **确认选择** 更新草稿，点击 **保存并应用** 才写入 Host。旧版桥接会提示搜索仅限已加载的会话列表。
 
 定时问题、权限审批、计划审阅和无法完整转接的题目继续由 DSH 处理。可转接的批次最多 12 题、每题最多 12 个选项，整批使用同一种选择模式；答复可含选项和最多 8 KiB 纯文本。附件、段落附注和待办动作不可用。Telegram 卡片上限 4,096 字符，以 `/` 开头的文字会被当作命令；Slack 的题目区超过 2,900 字符或复选标签超过 75 字符时跳过该渠道，不显示截断内容；飞书和钉钉会去掉自定义文本首尾空白。启用前请确认 AskHuman 桌面弹窗或已配置的渠道可用：AskHuman 接受问题后由它负责投递，若没有任何答题面，工具会返回 `ASKHUMAN_UNAVAILABLE`，DSH 不会再显示第二张原生卡。离开或静音期间，AskHuman 的自动回复会让工具报告问题已暂停。提交后无法确认投递状态时，工具会返回错误，避免同一个请求产生两张答题卡。
 

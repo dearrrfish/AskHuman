@@ -7,8 +7,7 @@ const MAX_SESSIONS = 64
 const MAX_SESSION_BYTES = 48 * 1024
 const PRIORITY = { waiting: 0, running: 1, idle: 2 }
 
-export function registerPresence(ctx, { executable, profileDir, routingEnabled, sessionOf }) {
-  const stopped = new AbortController()
+export function registerPresence(ctx, { getExecutable, profileDir, routingEnabled, sessionOf, editTakeover }) {
   const changes = new EventEmitter()
   const waiting = new WeakMap()
   const updates = {
@@ -40,14 +39,14 @@ export function registerPresence(ctx, { executable, profileDir, routingEnabled, 
       }
       sessions.push(session)
     }
-    return { routingEnabled, sessions }
+    return { routingEnabled: routingEnabled(), sessions }
   }
-  async function connected() {
+  async function connected(executable, signal) {
     let delay = 1000
-    while (!stopped.signal.aborted) {
+    while (!signal.aborted) {
       try {
         const result = await runPresence({ subprocess: ctx.subprocess, executable, profileDir,
-          snapshot, updates, signal: stopped.signal, version: VERSION })
+          snapshot, updates, signal, version: VERSION, editTakeover })
         if (result === 'superseded') {
           return
         }
@@ -55,7 +54,7 @@ export function registerPresence(ctx, { executable, profileDir, routingEnabled, 
         // The watch link never changes question routing or starts a stopped daemon.
       }
       try {
-        await setTimeout(delay, undefined, { signal: stopped.signal, ref: false })
+        await setTimeout(delay, undefined, { signal, ref: false })
       } catch {
         return
       }
@@ -63,9 +62,27 @@ export function registerPresence(ctx, { executable, profileDir, routingEnabled, 
     }
   }
   ctx.effect(() => {
-    const done = connected()
+    let connection
+    let done = Promise.resolve()
+    const reconnect = () => {
+      connection?.abort()
+      connection = new AbortController()
+      const { signal } = connection
+      const executable = getExecutable()
+      // Release the previous Watch link before registering a new one.
+      done = done.then(() => connected(executable, signal))
+    }
+    const off = ctx.on('loader/volatile-update', paths => {
+      if (paths.some(([field]) => field === 'executable')) {
+        reconnect()
+      } else {
+        changed()
+      }
+    })
+    reconnect()
     return async () => {
-      stopped.abort()
+      off()
+      connection.abort()
       await done
     }
   }, 'AskHuman status connection')

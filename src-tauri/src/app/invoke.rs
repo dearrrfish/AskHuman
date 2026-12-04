@@ -100,6 +100,7 @@ fn group_for(command: &str) -> Group {
                 | "focus_agent_terminal"
                 | "dsh_settings_status"
                 | "dsh_settings_set_authorized"
+                | "dsh_settings_takeover"
         )
     {
         Group::Integration
@@ -252,6 +253,7 @@ fn integration(invoke: Invoke<Wry>) -> bool {
         crate::commands::agent_profile_reveal,
         crate::commands::dsh_settings_status,
         crate::commands::dsh_settings_set_authorized,
+        crate::commands::dsh_settings_takeover,
         crate::commands::agent_permission_set,
         crate::commands::agent_stop_set,
         crate::commands::agent_delegated_set,
@@ -420,6 +422,7 @@ mod tests {
         assert_eq!(group_for("antigravity_launch_status"), Group::Task);
         assert_eq!(group_for("dsh_settings_status"), Group::Integration);
         assert_eq!(group_for("dsh_settings_set_authorized"), Group::Integration);
+        assert_eq!(group_for("dsh_settings_takeover"), Group::Integration);
     }
 
     #[test]

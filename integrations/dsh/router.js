@@ -4,6 +4,7 @@ import { runBridge } from './bridge.js'
 import { registerPresence } from './presence.js'
 import { isStableId, snapshotQuestions } from './protocol.js'
 import { registerStopConfirmation } from './stop.js'
+import { createTakeoverHandler } from './takeover.js'
 
 function isLocalPath(value) {
   return typeof value === 'string' && value.isWellFormed() && !/\p{Cc}/u.test(value) && isAbsolute(value)
@@ -67,17 +68,14 @@ function localProfile(ctx) {
   }
 }
 
-export function applyBridge(ctx, { enabled = false, executable, sessionIds, confirmStop = false }) {
-  if (!isLocalPath(executable)) {
-    return
-  }
+export function applyBridge(ctx, { getExecutable, getTakeover }) {
   const profileDir = localProfile(ctx)
   if (profileDir === undefined) {
     return
   }
-  const allowed = sessionIds === undefined ? undefined : new Set(sessionIds)
-  function sessionOf(agent) {
-    if (!agent || !isStableId(agent.id) || (allowed !== undefined && !allowed.has(agent.id))
+  const routingEnabled = ({ enabled, sessionIds }) => enabled && sessionIds?.length !== 0
+  function sessionOf(agent, { sessionIds } = getTakeover()) {
+    if (!agent || !isStableId(agent.id) || (sessionIds != null && !sessionIds.includes(agent.id))
       || ctx.agents.get(agent.id) !== agent) {
       return undefined
     }
@@ -87,13 +85,10 @@ export function applyBridge(ctx, { enabled = false, executable, sessionIds, conf
       ? session
       : undefined
   }
-  const routingEnabled = enabled && sessionIds?.length !== 0
   const waiting = typeof ctx.agents.list === 'function'
-    ? registerPresence(ctx, { executable, profileDir, routingEnabled, sessionOf })
+    ? registerPresence(ctx, { getExecutable, profileDir, routingEnabled: () => routingEnabled(getTakeover()), sessionOf,
+      editTakeover: createTakeoverHandler(ctx, isLocalPath) })
     : (_agent, operation) => operation()
-  if (!routingEnabled) {
-    return
-  }
   const stopped = new AbortController()
   const active = new Set()
   ctx.effect(() => async () => {
@@ -107,7 +102,7 @@ export function applyBridge(ctx, { enabled = false, executable, sessionIds, conf
       }
     }
   }, { global: true })
-  async function request(agent, questions, requestSignal) {
+  async function request(agent, questions, requestSignal, takeover) {
     const disposed = new AbortController()
     const sources = [stopped.signal, disposed.signal]
     if (requestSignal !== undefined) {
@@ -119,7 +114,7 @@ export function applyBridge(ctx, { enabled = false, executable, sessionIds, conf
     }
     let session, items, cwd
     try {
-      session = sessionOf(agent)
+      session = sessionOf(agent, takeover)
       if (session !== undefined) {
         items = snapshotQuestions(questions)
         cwd = ctx.workingDirectory.get(session)
@@ -138,6 +133,7 @@ export function applyBridge(ctx, { enabled = false, executable, sessionIds, conf
     const isLive = () => ctx.agents.get(agent.id) === agent && agent.session === session
     const log = (state, detail) => ctx.logger.debug('AskHuman operation %s %s', ask.operationId,
       detail === undefined ? state : `${state} ${detail}`)
+    const executable = getExecutable()
     const done = waiting(agent, () => runBridge({ subprocess: ctx.subprocess, executable, profileDir, ask, signal, log, isLive }))
     const call = { agent, disposed, done }
     active.add(call)
@@ -154,20 +150,27 @@ export function applyBridge(ctx, { enabled = false, executable, sessionIds, conf
   }
 
   ctx.on('user-questions/request', async (req, next) => {
+    const takeover = getTakeover()
+    if (!routingEnabled(takeover)) {
+      return next()
+    }
     if (stopped.signal.aborted || req.signal?.aborted) {
       throw aborted()
     }
     if (req.wait !== undefined) {
       return next()
     }
-    const outcome = await request(req.agent, req.questions, req.signal)
+    const outcome = await request(req.agent, req.questions, req.signal, takeover)
     if (outcome.status === 'fallback') {
-      return sessionOf(req.agent) === undefined ? next() : waiting(req.agent, next)
+      return sessionOf(req.agent, takeover) === undefined ? next() : waiting(req.agent, next)
     }
     return finish(outcome)
   }, { prepend: true, global: true })
 
-  if (confirmStop) {
-    registerStopConfirmation(ctx, request, stopped.signal)
-  }
+  registerStopConfirmation(ctx, agent => {
+    const takeover = getTakeover()
+    if (routingEnabled(takeover) && takeover.confirmStop && sessionOf(agent, takeover) !== undefined) {
+      return (questions, signal) => request(agent, questions, signal, takeover)
+    }
+  }, stopped.signal)
 }

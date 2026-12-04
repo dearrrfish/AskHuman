@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os'
 import { createInterface } from 'node:readline'
 import { Readable } from 'node:stream'
 import { encodeFrame, readFrames } from '../integrations/dsh/protocol.js'
-import { basename, dirname, join, resolve, sep } from 'node:path'
+import { basename, delimiter, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
@@ -101,7 +101,7 @@ async function until(probe, description, milliseconds = 8000, signal = stop.sign
 
 // Preserve only the local runtime essentials. The loopback server also rejects any outbound proxy requests.
 const env = {
-  PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: home, TMPDIR: root, LANG: 'C.UTF-8',
+  PATH: [root, process.env.PATH ?? '/usr/bin:/bin'].join(delimiter), HOME: home, TMPDIR: root, LANG: 'C.UTF-8',
   XDG_CONFIG_HOME: join(home, '.config'), XDG_DATA_HOME: join(home, '.local/share'),
   XDG_STATE_HOME: join(home, '.local/state'), XDG_CACHE_HOME: join(home, '.cache'), XDG_RUNTIME_DIR: runtime,
   DSH_HOME: dshHome, DSH_TELEMETRY_DISABLED: '1', ASKHUMAN_HOME: state, ASKHUMAN_NO_KEYCHAIN: '1',
@@ -433,7 +433,7 @@ async function installedHarness(profileDir) {
     }
     await ctx.plugin(ask, { mode: 'legacy' })
     assert.ok(ctx.subprocess instanceof subprocess.LocalSubprocessRuntime)
-    assert.equal(await ctx.subprocess.resolveExecutable(executable), executable)
+    assert.equal(await ctx.subprocess.resolveExecutable(executable ?? 'AskHuman'), executable ?? entry)
     // The production bridge strips proxy variables. Keep the fixture's outbound deny proxy even
     // if a helper must start a private daemon after the foreground process unexpectedly exits.
     const spawnLocal = ctx.subprocess.spawn.bind(ctx.subprocess)
@@ -735,7 +735,7 @@ async function main() {
   assert.equal(evidence.capabilities.dshWatchVersion, 1, 'The candidate must include read-only DSH Watch')
   // Keep the profile's real provider stack, with a deterministic answerer at the end of the waterfall.
   const a = await compose(profileA, projectA, entry, { sessionIds: ['shared-session'] })
-  const b = await compose(profileB, projectB, entry)
+  const b = await compose(profileB, projectB)
   const agentA = a.agent('shared-session')
   const agentB = b.agent('shared-session')
   const profileCommand = (action, path) => jsonCommand(entry, ['dsh', action, '--profile-dir', path])
