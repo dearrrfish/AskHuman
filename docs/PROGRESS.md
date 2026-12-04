@@ -1470,4 +1470,5 @@ iOS App 双架构模拟器编译、前端类型检查、Clippy 与编译器生�
 - 已验生效语义：桌面保存后运行中的 Host 立即按新范围处理，Watch 在同一连接、同一绑定下重过滤；关闭接管保留已保存范围且 Host 保持连接，空范围报告零会话且不路由。
 - 桌面会话弹窗验收：隔离 Cordis Host 注入 174 条会话和两个同名工作区，原生 Linux 窗口验证加载更多、搜索最旧会话、仅看已选和保存。按「确认选择」时 Host 配置未变，按「保存并应用」后补丁包含两条勾选的会话。旧设置通道仍可读写。插件 46 项、桥接冒烟 36 项、前端 2342 项及 Rust 定向测试和 Clippy 通过。
 - [x] 2026-12-04 部署到 Minos 日用环境：`6a08bbfa` 的 Nix 包按日用 nixpkgs 重建后以单包覆盖激活，闭包差异只有 `askhuman`。日用 daemon 与 GUI host 已换新（fp `643640ff`），`Status` 协商 `dshSettingsVersion`／`dshSettingsCatalogVersion`，profile `web` 仍授权同一绑定并接管原会话；`@askhuman/dsh 0.2.1` 装入日用 profile 后 Host 重连，Web 插件页的配置入口已注册。这次激活只改 AskHuman：`/dotnix` 仍把 `inputs.askhuman` 钉在发布版，重新 `nixos-rebuild switch` 会退回该版本。
+- [ ] 日用保存失败：DSH 的 HMR 事务状态泄漏进插件长连接回调。插件被在线安装或重载时在 `hmr.runExclusive` 内激活，此后它的 socket 回调都继承该异步上下文；`ctx.settings.mutate` 再进 `configEditor.edit` 的 `runExclusive` 就被判为嵌套，Host 返回 `saveFailed`。隔离复现：同一写入在事务外成功，在 `runExclusive` 内报 `HMR transactions cannot be nested`；把 `runExclusive` 改成“已在事务内直接执行”后成功。启动时激活的探针看到空上下文，因此重启 Host 可恢复，任何在线重载后复发。当前日用环境按重启处理；根治需在 `my-nixpkgs` 给 `deepseek-harness` 打可重入补丁，或改设计避开在 Host 内写配置。DSH 夹具缺 `hmr` 是这次漏验的原因，补夹具时一并覆盖。
 - [ ] 未做：macOS／Windows 与远程 Host 的同类验收。
