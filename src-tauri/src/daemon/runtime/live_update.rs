@@ -1014,7 +1014,7 @@ impl Runtime {
         command.kill_on_drop(true);
         let output = tokio::time::timeout(Duration::from_secs(5), command.output()).await??;
         let capabilities: serde_json::Value = serde_json::from_slice(&output.stdout)?;
-        let current = crate::daemon::recovery::capabilities();
+        let current = crate::daemon::recovery::capabilities(crate::i18n::Lang::current());
         if !output.status.success()
             || capabilities["recovery"] != VERSION
             || capabilities["maxSchema"].as_u64().unwrap_or(0)

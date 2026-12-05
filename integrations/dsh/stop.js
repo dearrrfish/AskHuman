@@ -2,16 +2,25 @@ import { randomUUID } from 'node:crypto'
 
 const STOP_WAIT_MS = 24 * 60 * 60 * 1000
 const MAX_PREVIEW_LENGTH = 1800
-const copy = Intl.DateTimeFormat().resolvedOptions().locale.startsWith('zh') ? {
-  question: 'Agent 准备结束本轮。请选择继续、结束或填写后续指令。跳过会结束本轮。',
-  resume: '继续对话',
-  end: '结束对话',
-  resumeText: '请继续处理当前任务中尚未完成的部分，完成后汇报结果。',
-} : {
-  question: 'The agent is ready to end this turn. Choose an action or enter a follow-up instruction. Skipping ends the turn.',
-  resume: 'Continue conversation',
-  end: 'End conversation',
-  resumeText: 'Please continue any unfinished parts of the current task and report the result.',
+const copy = {
+  en: {
+    question: 'The agent is ready to end this turn. Choose an action or enter a follow-up instruction. Skipping ends the turn.',
+    resume: 'Continue conversation',
+    end: 'End conversation',
+    resumeText: 'Please continue any unfinished parts of the current task and report the result.',
+  },
+  zh: {
+    question: 'Agent 准备结束本轮。请选择继续、结束或填写后续指令。跳过会结束本轮。',
+    resume: '继续对话',
+    end: '结束对话',
+    resumeText: '请继续处理当前任务中尚未完成的部分，完成后汇报结果。',
+  },
+}
+
+// AskHuman renders this card, so its own language wins. An older AskHuman does not report one,
+// and the Host locale keeps the card readable there.
+function copyFor(lang) {
+  return copy[lang] ?? copy[Intl.DateTimeFormat().resolvedOptions().locale.startsWith('zh') ? 'zh' : 'en']
 }
 
 function preview(content) {
@@ -85,15 +94,19 @@ export function registerStopConfirmation(ctx, requestFor, stopped) {
       waiting.set(agent, superseded)
       const waitSignal = AbortSignal.any([signal, stopped, superseded.signal, AbortSignal.timeout(STOP_WAIT_MS)])
       const detail = preview(assistant.message.content)
-      const outcome = await request([{ id: 'confirm-stop', question: copy.question,
-        ...(detail === '' ? {} : { detail }), options: [{ label: copy.resume }, { label: copy.end }],
-        multiSelect: false }], waitSignal)
+      let words
+      const outcome = await request(lang => {
+        words = copyFor(lang)
+        return [{ id: 'confirm-stop', question: words.question,
+          ...(detail === '' ? {} : { detail }), options: [{ label: words.resume }, { label: words.end }],
+          multiSelect: false }]
+      }, waitSignal)
       if (waitSignal.aborted || outcome.status !== 'answer' || agent.session !== session
         || ctx.agents.get(agent.id) !== agent || turns.get(session) !== state || !canConfirm()) {
         return
       }
       const [answer] = outcome.answer.answers
-      const text = answer?.custom?.trim() || (answer?.selected[0] === copy.resume ? copy.resumeText : '')
+      const text = answer?.custom?.trim() || (answer?.selected[0] === words?.resume ? words.resumeText : '')
       if (text) {
         // A validated human answer becomes ordinary user steering in the active turn.
         agent.steer({ id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })

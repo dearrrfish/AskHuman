@@ -274,6 +274,13 @@ export async function runPresence({ subprocess, executable, profileDir, updates,
   return result
 }
 
+export async function askhumanLanguage({ subprocess, executable, profileDir, signal }) {
+  const env = helperEnvironment()
+  const verified = await checkExecutable(subprocess, executable, profileDir, env, signal)
+  const lang = verified?.capabilities?.lang
+  return lang === 'en' || lang === 'zh' ? lang : undefined
+}
+
 export async function runBridge({ subprocess, executable, profileDir, ask, signal, isLive, log }) {
   const { operationId } = ask
   let handle, stdin, stdout, read

@@ -17,7 +17,7 @@ use std::time::Duration;
 
 pub const VERSION: u32 = 1;
 const SCHEMA_VERSION: u32 = 5;
-pub fn capabilities() -> Value {
+pub fn capabilities(lang: crate::i18n::Lang) -> Value {
     serde_json::json!({
         "recovery": VERSION,
         "minSchema": 1,
@@ -26,6 +26,8 @@ pub fn capabilities() -> Value {
         "dshWatchVersion": crate::dsh_bridge::presence::VERSION,
         "dshSettingsVersion": crate::dsh_bridge::takeover::VERSION,
         "dshSettingsCatalogVersion": crate::dsh_bridge::takeover::CATALOG_VERSION,
+        // The Host renders its own card copy, so it needs the AskHuman language.
+        "lang": lang.code(),
     })
 }
 static DAEMON_GENERATION: AtomicUsize = AtomicUsize::new(0);
@@ -1173,6 +1175,15 @@ mod tests {
             stderr: None,
             exit_code: 0,
         })
+    }
+
+    #[test]
+    fn capability_frame_reports_the_askhuman_language() {
+        for (lang, code) in [(crate::i18n::Lang::En, "en"), (crate::i18n::Lang::Zh, "zh")] {
+            let frame = capabilities(lang);
+            assert_eq!(frame["lang"], code);
+            assert_eq!(frame["dshBridgeVersion"], crate::dsh_bridge::VERSION);
+        }
     }
 
     #[test]

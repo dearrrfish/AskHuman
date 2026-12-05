@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
-import { runBridge } from './bridge.js'
+import { askhumanLanguage, runBridge } from './bridge.js'
 import { registerPresence } from './presence.js'
 import { isStableId, snapshotQuestions } from './protocol.js'
 import { registerStopConfirmation } from './stop.js'
@@ -170,7 +170,16 @@ export function applyBridge(ctx, { getExecutable, getTakeover }) {
   registerStopConfirmation(ctx, agent => {
     const takeover = getTakeover()
     if (routingEnabled(takeover) && takeover.confirmStop && sessionOf(agent, takeover) !== undefined) {
-      return (questions, signal) => request(agent, questions, signal, takeover)
+      // The card copy follows the AskHuman language, so read it before building the question.
+      return async (build, signal) => {
+        let lang
+        try {
+          lang = await askhumanLanguage({ subprocess: ctx.subprocess, executable: getExecutable(), profileDir, signal })
+        } catch {
+          lang = undefined
+        }
+        return request(agent, build(lang), signal, takeover)
+      }
     }
   }, stopped.signal)
 }
