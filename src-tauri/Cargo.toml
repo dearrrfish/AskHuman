@@ -41,6 +41,9 @@ collapse-prototype = []
 
 [build-dependencies]
 tauri-build = { version = "2" }
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+serde_json = "1"
+tar = { version = "0.4", default-features = false }
 
 [dependencies]
 tauri = { version = "2", features = ["macos-private-api", "tray-icon", "image-png"] }
@@ -132,6 +135,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 ah-preview = { path = "crates/ah-preview" }
 
 [dev-dependencies]
+tar = { version = "0.4", default-features = false }
 tokio = { version = "1", features = ["test-util"] }
 
 # Unix 下用于在进入 GUI 事件循环前静默系统噪音日志（重定向 stderr）。

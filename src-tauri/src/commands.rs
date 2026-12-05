@@ -4037,6 +4037,25 @@ pub(crate) async fn dsh_settings_status(
 }
 
 #[tauri::command]
+pub(crate) async fn dsh_settings_export_bundle(
+    window: tauri::WebviewWindow,
+) -> Result<String, String> {
+    if window.label() != "settings" {
+        return Err(crate::dsh_bridge::takeover::Error::NotAuthorized
+            .as_str()
+            .into());
+    }
+    tokio::task::spawn_blocking(|| {
+        let path = crate::dsh_bridge::bundle::export().map_err(|error| format!("{error:#}"))?;
+        path.into_os_string()
+            .into_string()
+            .map_err(|_| "The bundle path is not valid UTF-8".into())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub(crate) async fn dsh_settings_set_authorized(
     profile_dir: String,
     authorized: bool,

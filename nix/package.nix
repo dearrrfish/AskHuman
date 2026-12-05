@@ -27,6 +27,7 @@ let
         "vitest.config.ts"
         "src"
         "scripts"
+        "integrations/dsh"
         ".agents/skills/ios-testflight/scripts"
         ".agents/skills/relay-release/scripts"
         "docs/public/ios"

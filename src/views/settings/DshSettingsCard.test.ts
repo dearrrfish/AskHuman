@@ -33,7 +33,9 @@ function snapshot(overrides: Partial<DshTakeoverSnapshot["config"]> = {}): DshTa
   return { revision: "revision-1", config: { enabled: false, sessionIds: null, confirmStop: false, ...overrides }, sessions };
 }
 
+const bundlePath = "/tmp/askhuman-dsh-0.2.2-test.tgz";
 const api = {
+  exportBundle: vi.fn(async () => bundlePath),
   status: vi.fn(async (profileDir: string | null) => ({
     profiles: [path, otherPath],
     selected: profileDir ? profile({ profileDir }) : null,
@@ -98,7 +100,10 @@ describe("DshSettingsCard", () => {
     vi.clearAllMocks();
     invoke.mockImplementation((command, args) => {
       switch (command) {
-        case "dsh_settings_status": return api.status(args.profileDir);
+        case "dsh_settings_status": return api.status(args.profileDir).then((status) => ({
+          ...status, bundleVersion: "0.2.2", bundleRuntime: "0.2.2-rc.5",
+        }));
+        case "dsh_settings_export_bundle": return api.exportBundle();
         case "dsh_settings_set_authorized": return api.setAuthorized(args.profileDir, args.authorized);
         case "dsh_settings_takeover": return "catalog" in args
           ? api.takeover(args.profileDir, args.change, args.catalog)
@@ -125,6 +130,31 @@ describe("DshSettingsCard", () => {
     expect(wrapper.get(".agent-details").isVisible()).toBe(true);
     await wrapper.get(".agent-disclosure").trigger("click");
     expect(wrapper.get(".agent-details").isVisible()).toBe(false);
+  });
+
+  it("exports the bundled plugin before any profile is connected", async () => {
+    const wrapper = await render(true);
+    expect(wrapper.get(".dsh-bundle").text()).toContain("Bundled AskHuman plugin 0.2.2");
+    expect(api.exportBundle).not.toHaveBeenCalled();
+    await wrapper.get(".dsh-bundle button").trigger("click");
+    await flushPromises();
+    expect(invoke).toHaveBeenCalledWith("dsh_settings_export_bundle");
+    expect(wrapper.get<HTMLInputElement>(".dsh-bundle-path").element.value).toBe(bundlePath);
+    expect(api.setAuthorized).not.toHaveBeenCalled();
+    expect(api.takeover).not.toHaveBeenCalled();
+  });
+
+  it("shows a replacement path only when the selected profile has a different package version", async () => {
+    api.status.mockResolvedValueOnce({ profiles: [path, otherPath], selected: null });
+    api.status.mockResolvedValueOnce({ profiles: [path, otherPath], selected: profile({ installedBundleVersion: "0.2.1" }) });
+    api.status.mockResolvedValueOnce({ profiles: [path, otherPath], selected: profile({ profileDir: otherPath, installedBundleVersion: "0.2.2" }) });
+    const wrapper = await render(true);
+    await chooseProfile(wrapper);
+    expect(wrapper.get(".dsh-bundle").text()).toContain("Installed 0.2.1");
+    expect(wrapper.get(".dsh-bundle button").text()).toBe("Copy package path");
+    await chooseProfile(wrapper, otherPath);
+    expect(wrapper.get(".dsh-bundle").text()).toContain("Installed 0.2.2");
+    expect(wrapper.find(".dsh-bundle button").exists()).toBe(false);
   });
 
   it("shows full directories for duplicate basenames without a duplicate control in details", async () => {

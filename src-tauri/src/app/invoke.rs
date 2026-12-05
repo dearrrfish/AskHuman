@@ -99,6 +99,7 @@ fn group_for(command: &str) -> Group {
                 | "collaboration_style_defaults"
                 | "focus_agent_terminal"
                 | "dsh_settings_status"
+                | "dsh_settings_export_bundle"
                 | "dsh_settings_set_authorized"
                 | "dsh_settings_takeover"
         )
@@ -252,6 +253,7 @@ fn integration(invoke: Invoke<Wry>) -> bool {
         crate::commands::agent_profile_dismiss_discovered,
         crate::commands::agent_profile_reveal,
         crate::commands::dsh_settings_status,
+        crate::commands::dsh_settings_export_bundle,
         crate::commands::dsh_settings_set_authorized,
         crate::commands::dsh_settings_takeover,
         crate::commands::agent_permission_set,

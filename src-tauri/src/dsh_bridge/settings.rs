@@ -1,6 +1,6 @@
 //! Local profile selection and the desktop Settings projection of DSH presence.
 
-use super::{absolute_path, canonical_directory, presence, Binding, Bindings, Permissions};
+use super::{absolute_path, bundle, canonical_directory, presence, Binding, Bindings, Permissions};
 use crate::ipc::StatusInfo;
 use anyhow::{bail, Result};
 use serde::Serialize;
@@ -12,6 +12,8 @@ use std::path::Path;
 pub(crate) struct Snapshot {
     profiles: BTreeSet<String>,
     selected: Option<Profile>,
+    bundle_version: &'static str,
+    bundle_runtime: &'static str,
 }
 
 #[derive(Serialize)]
@@ -22,6 +24,7 @@ pub(crate) struct Profile {
     authorized: bool,
     connection: Connection,
     takeover: Takeover,
+    installed_bundle_version: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -70,12 +73,22 @@ async fn profile(
     let status = crate::client::request_status().await;
     let (connection, takeover) =
         live_status(status.as_ref(), binding.as_ref(), directory_available);
+    let installed_bundle_version = if directory_available {
+        let path = profile_dir.clone();
+        tokio::task::spawn_blocking(move || bundle::installed_version(Path::new(&path)))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     Profile {
         profile_dir,
         directory_available,
         authorized: binding.is_some_and(|binding| binding.enabled),
         connection,
         takeover,
+        installed_bundle_version,
     }
 }
 
@@ -143,7 +156,12 @@ pub(crate) async fn status(profile_dir: Option<String>) -> Result<Snapshot, Stri
         }
         None => None,
     };
-    Ok(Snapshot { profiles, selected })
+    Ok(Snapshot {
+        profiles,
+        selected,
+        bundle_version: bundle::VERSION,
+        bundle_runtime: bundle::RUNTIME,
+    })
 }
 
 pub(crate) async fn set_authorized(

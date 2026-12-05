@@ -4,7 +4,8 @@ AskHuman can answer eligible `ask_user_question` requests from the desktop popup
 
 ## Set up
 
-1. In the Web sidebar, open **Plugins → Add plugin**. Enter the absolute path to this directory (or to a packed tarball) and select **Install**, then **Enable now** if offered. Selecting the bundle makes its row available for configuration.
+1. In **AskHuman → Settings → Agents → DeepSeek Harness → Details**, choose **Copy package path**. In the corresponding DSH profile, open **Plugins → Add plugin**, paste the path, and select **Install**, then **Enable now** on first install. The package comes from the installed AskHuman build. For a source checkout, you can also enter the absolute path to this directory or to a packed tarball.
+   To update, use the same steps with the new AskHuman package path. DSH 0.2.2-rc.5 keeps the profile's plugin selection and takeover settings when installing a newer tarball from a different path.
 2. In **AskHuman → Settings → Agents → DeepSeek Harness**, use **DSH profile** to select the target profile, then open **Details** to grant access. If the profile is absent from the list, select **Choose another directory…**. Browse to the folder or enter its absolute path and click **Use this directory**. `printf '%s\n' "$DSH_PROFILE_DIR"` in the target profile’s shell prints that directory. The CLI equivalent is `AskHuman dsh enable --profile-dir <absolute-directory>`.
 3. Set **Question takeover** in that card, or in **DSH Web → Plugins → AskHuman** by opening the AskHuman component's settings. Choose **Off**, **Selected sessions** or **All**, then click **Save and apply**. **All** includes future eligible sessions. With **Selected sessions** and an empty selection, questions stay in DSH. Choose **End-of-turn confirmation** to receive confirmation cards in the same sessions. Both pages use the Host’s saved configuration. Desktop editing requires an authorized, connected local Host and an AskHuman build with settings-bridge support.
 4. In the DSH plugin’s **Advanced settings**, choose **Automatic discovery** or enter an absolute path for **Specify manually**. Discovery searches absolute directories in the Host’s `PATH`. If the chosen executable is absent or incompatible, questions stay in DSH. Ask a regular blocking question from an eligible session to check delivery. Stop the turn in DSH to withdraw a pending card. The tray and Agent Console show read-only session status for authorized profiles.
@@ -35,7 +36,8 @@ Switch off AskHuman in **Plugins** to disconnect the Host and cancel pending bri
 
 ## 中文设置
 
-1. 在 DSH Web 侧边栏打开 **插件 → 添加插件**，输入本目录（或打包后的 tarball）的绝对路径，安装并启用插件包。此时默认仍由 DSH 接收问题。
+1. 在 **AskHuman → 设置 → Agents → DeepSeek Harness → 详情** 点击 **复制包路径**。在对应的 DSH 配置档打开 **插件 → 添加插件**，粘贴路径并安装。首次安装时点击 **立即启用**。安装包随 AskHuman 一起分发。使用源码时，也可以输入本目录或打包文件的绝对路径。
+   更新时复制新版 AskHuman 的包路径，走同一个「添加插件」入口。DSH 0.2.2-rc.5 安装来自不同路径的新包时会保留插件启用状态和接管配置。
 2. 在 **AskHuman → 设置 → Agents → DeepSeek Harness** 的 **DSH 配置档** 下拉框选择目标配置档，打开 **详情** 并授予权限。列表未找到时，选择「选择其他目录…」，浏览到目标文件夹，或填写绝对路径后点击「使用此目录」。在目标 profile 的 DSH shell 工具调用中执行 `printf '%s\n' "$DSH_PROFILE_DIR"` 可查看该路径。也可用 `AskHuman dsh enable --profile-dir <绝对目录>` 授权。
 3. 在该设置卡，或 **DSH Web → 插件 → AskHuman** 中打开 AskHuman 组件的设置，配置 **提问接管**。选择 **关闭**、**指定会话** 或 **全部**，再点 **保存并应用**。全部包括今后创建的符合条件的会话。指定范围为空时，提问仍由 DSH 处理。两边共用 Host 保存的配置。桌面设置需要已授权、已连接的本机 Host，以及支持设置桥接的 AskHuman 版本。
 4. 在 DSH 插件的 **高级设置** 中，程序路径可选 **自动发现** 或 **手动指定**。自动发现只搜索 Host `PATH` 中的绝对目录。手动指定时填写程序的绝对路径。程序缺失或不兼容时，提问由 DSH 处理。配置生效后，可从接管范围内的会话发起普通阻塞问答。托盘和 Agent 控制台提供已授权 profile 的只读会话状态。

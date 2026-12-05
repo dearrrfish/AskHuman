@@ -490,10 +490,15 @@ export interface DshSettingsProfile {
   authorized: boolean;
   connection: "unknown" | "disconnected" | "connected";
   takeover: "unknown" | "unavailable" | "available";
+  installedBundleVersion?: string | null;
 }
 
 export const dshSettingsStatus = (profileDir: string | null) =>
-  invoke<{ profiles: string[]; selected: DshSettingsProfile | null }>("dsh_settings_status", { profileDir });
+  invoke<{ profiles: string[]; selected: DshSettingsProfile | null; bundleVersion: string; bundleRuntime: string }>(
+    "dsh_settings_status", { profileDir },
+  );
+
+export const dshSettingsExportBundle = () => invoke<string>("dsh_settings_export_bundle");
 
 export const dshSettingsSetAuthorized = (profileDir: string, authorized: boolean) =>
   invoke<DshSettingsProfile>("dsh_settings_set_authorized", { profileDir, authorized });

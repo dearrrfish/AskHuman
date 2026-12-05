@@ -1,9 +1,16 @@
+#[path = "build/dsh_bundle.rs"]
+mod dsh_bundle;
 #[path = "src/gsettings_schema.rs"]
 mod gsettings_schema;
 #[path = "build/todo_sync_resource.rs"]
 mod todo_sync_resource;
 
 fn main() {
+    let manifest = std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    println!("cargo:rerun-if-changed=build/dsh_bundle.rs");
+    dsh_bundle::write(&out, &manifest.join("../integrations/dsh"))
+        .expect("cannot package the DSH bundle");
     embed_todo_sync_helper();
     println!("cargo:rerun-if-changed=src/gsettings_schema.rs");
     println!("cargo:rerun-if-env-changed=GSETTINGS_SCHEMAS_PATH");

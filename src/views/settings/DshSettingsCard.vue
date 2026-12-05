@@ -3,6 +3,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
+  dshSettingsExportBundle,
   dshSettingsSetAuthorized,
   dshSettingsStatus,
   dshSettingsTakeover,
@@ -29,6 +30,12 @@ const profiles = ref<string[]>([]);
 const selected = ref<DshSettingsProfile | null>(null);
 const profileBusy = ref(false);
 const profileError = ref<{ key: string; detail: string } | null>(null);
+const bundle = ref<{ version: string; runtime: string } | null>(null);
+const bundleBusy = ref(false);
+const bundlePath = ref("");
+const bundleCopied = ref(false);
+const bundleError = ref("");
+const offerBundle = computed(() => bundle.value?.version !== selected.value?.installedBundleVersion);
 
 const modes = ["off", "specific", "all"] as const;
 type Mode = (typeof modes)[number];
@@ -146,6 +153,7 @@ async function inspectPath(path: string) {
   await profileAction(async () => {
     const snapshot = await dshSettingsStatus(requestedPath.value || null);
     profiles.value = snapshot.profiles;
+    bundle.value = { version: snapshot.bundleVersion, runtime: snapshot.bundleRuntime };
     if (snapshot.selected?.profileDir !== selected.value?.profileDir) {
       profileVersion += 1;
       clearTakeover();
@@ -280,6 +288,25 @@ function save() {
   });
 }
 
+async function copyBundlePath() {
+  bundleBusy.value = true;
+  bundleError.value = "";
+  bundleCopied.value = false;
+  try {
+    bundlePath.value = await dshSettingsExportBundle();
+    try {
+      await navigator.clipboard.writeText(bundlePath.value);
+      bundleCopied.value = true;
+    } catch {
+      // The selectable path is also usable in WebViews without clipboard access.
+    }
+  } catch (error) {
+    bundleError.value = String(error);
+  } finally {
+    bundleBusy.value = false;
+  }
+}
+
 function refreshOnFocus() {
   if (!addingDirectory.value && !pickerOpen.value && !operation.value && !dirty.value
     && requestedPath.value === (selected.value?.profileDir ?? "")) {
@@ -360,6 +387,24 @@ onUnmounted(() => {
     </button>
 
     <div v-show="expanded" id="dsh-settings-details" class="agent-details">
+      <div v-if="bundle?.version" class="dsh-bundle">
+        <div class="row agent-row dsh-row">
+          <div>
+            <p class="label">{{ t(`${prefix}.bundleVersion`, bundle) }}</p>
+            <p class="card-desc">{{ t(`${prefix}.bundleRuntime`, bundle) }}<template v-if="selected?.installedBundleVersion"> · {{ t(`${prefix}.installedBundleVersion`, { version: selected.installedBundleVersion }) }}</template></p>
+          </div>
+          <button v-if="offerBundle" type="button" class="btn" :disabled="bundleBusy" @click="copyBundlePath">
+            {{ t(`${prefix}.${bundleBusy ? 'exportingBundle' : 'copyBundlePath'}`) }}
+          </button>
+        </div>
+        <template v-if="offerBundle">
+          <p class="card-desc agent-hint">{{ t(`${prefix}.${selected?.installedBundleVersion ? 'bundleReplace' : 'bundleSetup'}`) }}</p>
+          <input v-if="bundlePath" class="input dsh-bundle-path" type="text" readonly :value="bundlePath"
+            :aria-label="t(`${prefix}.bundlePath`)" @focus="($event.target as HTMLInputElement).select()" />
+          <p v-if="bundleCopied" class="card-desc" role="status">{{ t(`${prefix}.bundleCopied`) }}</p>
+          <p v-if="bundleError" class="result err" role="alert">{{ t(`${prefix}.bundleExportError`, { error: bundleError }) }}</p>
+        </template>
+      </div>
       <div class="row agent-row dsh-row">
         <p id="dsh-takeover-label" class="label">{{ t(`${prefix}.takeover`) }}</p>
         <div class="segmented dsh-segmented" role="group" aria-labelledby="dsh-takeover-label">
@@ -443,6 +488,9 @@ onUnmounted(() => {
 <style scoped>
 #integration-dsh {
   margin-bottom: var(--space-4);
+}
+.dsh-bundle-path {
+  width: 100%;
 }
 .dsh-profile-control {
   display: grid;

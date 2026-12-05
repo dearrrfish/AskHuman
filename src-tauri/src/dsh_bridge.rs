@@ -10,6 +10,7 @@ use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+pub(crate) mod bundle;
 pub(crate) mod presence;
 pub(crate) mod settings;
 pub(crate) mod takeover;
