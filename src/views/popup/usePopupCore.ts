@@ -3095,6 +3095,7 @@ export function usePopupCore(scope?: PopupScope) {
     isMulti,
     verticalMode,
     selectOnly,
+    dshBridge,
     single,
     current,
     actionQuestionIndex,

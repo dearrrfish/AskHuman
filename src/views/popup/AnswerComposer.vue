@@ -14,6 +14,7 @@ const {
   inputByQ,
   isNote,
   noteReplyDisabled,
+  dshBridge,
   imagesByQ,
   replyFilesByQ,
   expandedQ,
@@ -110,7 +111,7 @@ function handlePickFiles() {
             @mousedown="onComposerMouseDown(qIndex)"
             @click="activateComposer(qIndex)"
           ></textarea>
-          <div v-if="isExpanded" class="composer-actions">
+          <div v-if="isExpanded && (speechSupported || !dshBridge)" class="composer-actions">
             <button
               v-if="speechSupported"
               class="mic-btn"
@@ -140,6 +141,7 @@ function handlePickFiles() {
               </svg>
             </button>
             <button
+              v-if="!dshBridge"
               class="img-btn"
               type="button"
               :disabled="noteReplyDisabled"

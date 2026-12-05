@@ -109,10 +109,11 @@ describe("mounted inbox forms", () => {
 
 describe("an inbox request whose window routes the drops", () => {
   const wrappers: VueWrapper[] = [];
-  function askInit(id: string, options: { questions?: number; vertical?: boolean; selectOnly?: boolean; files?: FileAttachment[] } = {}): PopupInit {
+  function askInit(id: string, options: { questions?: number; vertical?: boolean; selectOnly?: boolean; dshBridge?: boolean; files?: FileAttachment[] } = {}): PopupInit {
     const base = init(id);
     const ask = base.interaction as Extract<PopupInit["interaction"], { type: "ask" }>;
     return { ...base, verticalQuestions: options.vertical ?? false, interaction: { type: "ask", request: { ...ask.request, selectOnly: options.selectOnly ?? false,
+      dshBridge: options.dshBridge,
       message: { text: "", files: options.files ?? [] },
       questions: Array.from({ length: options.questions ?? 1 }, (_, i) => ({ message: `Question ${i + 1}`, predefinedOptions: [] })) } } };
   }
@@ -359,10 +360,14 @@ describe("an inbox request whose window routes the drops", () => {
       expect(logged().slice(-1)[0]).toMatchObject({ action: "drop", outcome: "no_paths", paths: [] });
     });
 
-    it("tells a drop on a question that takes no attachments", async () => {
-      const { ctx, send, logged } = await alone({ selectOnly: true });
+    it.each([
+      { selectOnly: true },
+      { dshBridge: true },
+    ])("explains why dropping an attachment is refused for %j", async (request) => {
+      const { ctx, send, logged } = await alone(request);
       await send("drop", ["/tmp/a.txt"]);
       expect(ctx.dropNotice.value?.text).toBe("This question does not take attachments");
+      expect(ctx.replyFilesByQ.value[0] ?? []).toEqual([]);
       expect(logged().slice(-1)[0]).toMatchObject({ action: "drop", outcome: "not_accepting" });
     });
 
