@@ -5,9 +5,12 @@ import type { DshSettingsProfile, DshTakeoverCatalogRequest, DshTakeoverChange, 
 import DshSettingsCard from "./DshSettingsCard.vue";
 import { revealSettingsTarget } from "./reveal";
 
-const invoke = vi.hoisted(() => vi.fn());
+const { invoke, openDirectory } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  openDirectory: vi.fn<() => Promise<string | null>>(async () => "/tmp/picked-profile"),
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(async () => "/tmp/picked-profile") }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openDirectory }));
 
 enableAutoUnmount(afterEach);
 
@@ -113,7 +116,7 @@ describe("DshSettingsCard", () => {
     expect(wrapper.find('.agent-head [data-badge="dsh"]').exists()).toBe(true);
     expect(wrapper.get('label[for="dsh-profile-select"]').text()).toBe("DSH profile");
     expect(wrapper.get(".agent-head select").findAll("option").map((option) => option.text()))
-      .toEqual(["Choose a profile…", "profile", "other"]);
+      .toEqual(["Choose a profile…", "profile", "other", "Choose another directory…"]);
     expect(tag(wrapper)).toBe("No profile selected");
     expect(wrapper.get(".agent-disclosure").attributes("aria-expanded")).toBe("false");
     expect(wrapper.get(".agent-details").isVisible()).toBe(false);
@@ -124,13 +127,15 @@ describe("DshSettingsCard", () => {
     expect(wrapper.get(".agent-details").isVisible()).toBe(false);
   });
 
-  it("shows full directories for duplicate basenames and retains the full path in details", async () => {
+  it("shows full directories for duplicate basenames without a duplicate control in details", async () => {
     const duplicatePath = "/tmp/another-host/profile";
     api.status.mockResolvedValueOnce({ profiles: [path, duplicatePath, otherPath], selected: profile() });
     const wrapper = await render(true);
     expect(wrapper.get(".agent-head select").findAll("option").map((option) => option.text()))
-      .toEqual(["Choose a profile…", path, duplicatePath, "other"]);
-    expect(wrapper.get<HTMLInputElement>("#dsh-profile-path").element.value).toBe(path);
+      .toEqual(["Choose a profile…", path, duplicatePath, "other", "Choose another directory…"]);
+    expect(wrapper.get("select").attributes("title")).toBe(path);
+    expect(wrapper.find("#dsh-profile-path").exists()).toBe(false);
+    expect(wrapper.find(".dsh-profile-feedback button").exists()).toBe(false);
   });
 
   it("keeps authorization, connection, and takeover distinct and loads only from a granted, connected profile", async () => {
@@ -151,9 +156,13 @@ describe("DshSettingsCard", () => {
     expect(wrapper.text()).toContain("Granted");
     expect(api.takeover).not.toHaveBeenCalled();
 
-    await dispatchFocus();
+    const retry = wrapper.get(".dsh-profile-feedback button");
+    expect(retry.text()).toBe("Retry");
+    await retry.trigger("click");
+    await flushPromises();
     expect(invoke).toHaveBeenCalledWith("dsh_settings_takeover", { profileDir: path, change: null });
     expect(tag(wrapper)).toBe("Status only");
+    expect(wrapper.find(".dsh-profile-feedback button").exists()).toBe(false);
     expect(wrapper.text()).toContain("Connected");
     expect(buttons(wrapper)[0].attributes("aria-pressed")).toBe("true");
     expect(buttons(wrapper)[1].find(".seg-rec").exists()).toBe(true);
@@ -484,24 +493,59 @@ describe("DshSettingsCard", () => {
     expect(api.takeover).not.toHaveBeenCalled();
   });
 
-  it("inspects typed and picked paths without changing authorization or replacing typed input on focus", async () => {
-    const wrapper = await render(true);
+  it("opens directory entry even with no discovered profiles and selects typed or browsed paths", async () => {
+    api.status.mockResolvedValueOnce({ profiles: [], selected: null });
+    const wrapper = await render();
+    const select = wrapper.get<HTMLSelectElement>("select");
+    const other = select.get<HTMLOptionElement>("option:last-child").element.value;
+    await chooseProfile(wrapper, other);
     const input = wrapper.get<HTMLInputElement>("#dsh-profile-path");
+    expect(document.activeElement).toBe(input.element);
+    expect(wrapper.get('form button[type="submit"]').text()).toBe("Use this directory");
     await input.setValue("/tmp/typed-profile");
     await dispatchFocus();
     expect(api.status).toHaveBeenCalledOnce();
     await wrapper.get("form").trigger("submit");
     await flushPromises();
     expect(api.status).toHaveBeenLastCalledWith("/tmp/typed-profile");
+    expect(select.element.value).toBe("/tmp/typed-profile");
+    expect(document.activeElement).toBe(select.element);
+    expect(wrapper.find("form").exists()).toBe(false);
 
-    await wrapper.get('form button[type="button"]').trigger("click");
-    await flushPromises();
-    expect(input.element.value).toBe("/tmp/picked-profile");
-    expect(wrapper.find(".dsh-authorize").exists()).toBe(false);
-    await wrapper.get("form").trigger("submit");
+    await chooseProfile(wrapper, other);
+    await wrapper.get('.dsh-profile-input button').trigger("click");
     await flushPromises();
     expect(api.status).toHaveBeenLastCalledWith("/tmp/picked-profile");
+    expect(select.element.value).toBe("/tmp/picked-profile");
+    expect(wrapper.find("form").exists()).toBe(false);
     expect(api.setAuthorized).not.toHaveBeenCalled();
+  });
+
+  it("preserves the selected profile and takeover draft when directory entry is cancelled after a failed read", async () => {
+    const wrapper = await render(true);
+    await chooseProfile(wrapper);
+    await wrapper.get("#dsh-confirm-stop").setValue(true);
+    const select = wrapper.get<HTMLSelectElement>("select");
+    await chooseProfile(wrapper, select.get<HTMLOptionElement>("option:last-child").element.value);
+    openDirectory.mockResolvedValueOnce(null);
+    await wrapper.get('.dsh-profile-input button').trigger("click");
+    await flushPromises();
+    expect(api.status).toHaveBeenCalledTimes(2);
+    const input = wrapper.get<HTMLInputElement>("#dsh-profile-path");
+    await input.setValue("/missing");
+    api.status.mockRejectedValueOnce("Directory unavailable");
+    await wrapper.get("form").trigger("submit");
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain("Directory unavailable");
+    expect(input.element.value).toBe("/missing");
+    await input.trigger("keydown", { key: "Escape" });
+    await flushPromises();
+    expect(wrapper.find("form").exists()).toBe(false);
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false);
+    expect(select.element.value).toBe(path);
+    expect(document.activeElement).toBe(select.element);
+    expect(wrapper.get<HTMLInputElement>("#dsh-confirm-stop").element.checked).toBe(true);
+    expect(save(wrapper).element.disabled).toBe(false);
   });
 
   it("reports profile read failures without leaving the old profile's details on screen", async () => {
@@ -512,6 +556,11 @@ describe("DshSettingsCard", () => {
     expect(wrapper.get('[role="alert"]').text()).toContain("permission denied");
     expect(wrapper.find(".dsh-authorize").exists()).toBe(false);
     expect(save(wrapper).element.disabled).toBe(true);
+    await wrapper.get(".dsh-profile-feedback button").trigger("click");
+    await flushPromises();
+    expect(api.status).toHaveBeenLastCalledWith(otherPath);
+    expect(wrapper.get<HTMLSelectElement>("select").element.value).toBe(otherPath);
+    expect(wrapper.find(".dsh-profile-feedback").exists()).toBe(false);
   });
 
   it("uses Chinese labels and a localized count", async () => {

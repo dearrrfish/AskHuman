@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import {
   dshSettingsSetAuthorized,
@@ -19,7 +19,12 @@ const props = defineProps<{ highlighted: boolean }>();
 const { t } = useI18n();
 const prefix = "settings.integration.dsh";
 const expanded = ref(props.highlighted);
+const otherDirectory = ":other-directory";
+const addingDirectory = ref(false);
 const pathDraft = ref("");
+const profileSelect = ref<HTMLSelectElement | null>(null);
+const pathInput = ref<HTMLInputElement | null>(null);
+const requestedPath = ref("");
 const profiles = ref<string[]>([]);
 const selected = ref<DshSettingsProfile | null>(null);
 const profileBusy = ref(false);
@@ -42,7 +47,7 @@ const canReachHost = computed(() => selected.value?.authorized && selected.value
   && selected.value.connection === "connected");
 const requiresReload = computed(() => problem.value !== null
   && problem.value !== "saveFailed" && problem.value !== "invalidConfig");
-const canEdit = computed(() => Boolean(config.value && canReachHost.value && !profileBusy.value
+const canEdit = computed(() => Boolean(config.value && canReachHost.value && !profileBusy.value && !addingDirectory.value
   && profileError.value?.key !== "readError" && !operation.value && !requiresReload.value));
 const mode = computed<Mode | null>(() => {
   if (!config.value) { return null; }
@@ -68,9 +73,15 @@ const profileOptions = computed(() => {
   for (const { name } of names) { counts.set(name, (counts.get(name) ?? 0) + 1); }
   return names.map(({ path, name }) => ({ path, label: counts.get(name) === 1 ? name : path }));
 });
+const canRetryProfile = computed(() => !addingDirectory.value && (
+  profileError.value?.key === "readError" || (problem.value === "hostUnavailable" && !dirty.value)
+  || (selected.value?.authorized && !canReachHost.value)
+));
 const status = computed(() => {
   const profile = selected.value;
-  if (profileError.value?.key === "readError") { return { label: "tagReadFailed", tone: "err" }; }
+  if (!addingDirectory.value && profileError.value?.key === "readError") {
+    return { label: "tagReadFailed", tone: "err" };
+  }
   if (!profile) {
     return { label: profileBusy.value ? "tagChecking" : "tagNoProfile", tone: "" };
   }
@@ -112,14 +123,6 @@ function clearTakeover() {
   applied.value = false;
 }
 
-function editPath(path: string) {
-  profileVersion += 1;
-  pathDraft.value = path;
-  selected.value = null;
-  profileError.value = null;
-  clearTakeover();
-}
-
 async function profileAction(action: () => Promise<void>, errorKey: string) {
   profileBusy.value = true;
   profileError.value = null;
@@ -132,26 +135,62 @@ async function profileAction(action: () => Promise<void>, errorKey: string) {
   }
 }
 
-function inspectPath(path: string) {
+async function inspectPath(path: string) {
   if (profileBusy.value) { return; }
-  const requested = path.trim() || null;
-  if (requested !== selected.value?.profileDir) { editPath(path); }
-  return profileAction(async () => {
-    const snapshot = await dshSettingsStatus(requested);
+  requestedPath.value = path.trim();
+  if (!addingDirectory.value && requestedPath.value !== (selected.value?.profileDir ?? "")) {
+    profileVersion += 1;
+    selected.value = null;
+    clearTakeover();
+  }
+  await profileAction(async () => {
+    const snapshot = await dshSettingsStatus(requestedPath.value || null);
     profiles.value = snapshot.profiles;
-    if (snapshot.selected?.profileDir !== selected.value?.profileDir) { clearTakeover(); }
+    if (snapshot.selected?.profileDir !== selected.value?.profileDir) {
+      profileVersion += 1;
+      clearTakeover();
+    }
     selected.value = snapshot.selected;
-    if (snapshot.selected) { pathDraft.value = snapshot.selected.profileDir; }
+    requestedPath.value = snapshot.selected?.profileDir ?? "";
     if (canReachHost.value && !dirty.value) { void requestTakeover(null); }
   }, "readError");
+  if (addingDirectory.value && !profileError.value) { closeDirectoryForm(); }
 }
 
-function pickDirectory() {
+async function selectProfile(event: Event) {
+  const select = event.target as HTMLSelectElement;
+  const path = select.value;
+  if (path === otherDirectory) {
+    addingDirectory.value = true;
+    profileError.value = null;
+    await nextTick();
+    pathInput.value?.focus();
+    return;
+  }
+  addingDirectory.value = false;
+  pathDraft.value = "";
+  await inspectPath(path);
+  select.value = selected.value?.profileDir ?? "";
+}
+
+function closeDirectoryForm() {
+  addingDirectory.value = false;
+  pathDraft.value = "";
+  requestedPath.value = selected.value?.profileDir ?? "";
+  profileError.value = null;
+  void nextTick(() => { profileSelect.value?.focus(); });
+}
+
+async function pickDirectory() {
   if (profileBusy.value) { return; }
-  return profileAction(async () => {
-    const path = await openDialog({ directory: true, multiple: false });
-    if (typeof path === "string" && path !== pathDraft.value) { editPath(path); }
+  let path: string | string[] | null = null;
+  await profileAction(async () => {
+    path = await openDialog({ directory: true, multiple: false });
   }, "pickerError");
+  if (typeof path === "string") {
+    pathDraft.value = path;
+    await inspectPath(path);
+  }
 }
 
 function setAuthorized() {
@@ -242,8 +281,9 @@ function save() {
 }
 
 function refreshOnFocus() {
-  if (!pickerOpen.value && !operation.value && !dirty.value && pathDraft.value === (selected.value?.profileDir ?? "")) {
-    void inspectPath(pathDraft.value);
+  if (!addingDirectory.value && !pickerOpen.value && !operation.value && !dirty.value
+    && requestedPath.value === (selected.value?.profileDir ?? "")) {
+    void inspectPath(requestedPath.value);
   }
 }
 
@@ -272,15 +312,42 @@ onUnmounted(() => {
       </div>
       <div class="dsh-profile-control">
         <label for="dsh-profile-select" class="label">{{ t(`${prefix}.knownProfiles`) }}</label>
-        <select id="dsh-profile-select" class="select dsh-profile-select" :value="selected?.profileDir ?? ''"
-          :title="selected?.profileDir" :disabled="profileBusy || !profileOptions.length"
-          @change="inspectPath(($event.target as HTMLSelectElement).value)">
+        <select id="dsh-profile-select" ref="profileSelect" class="select dsh-profile-select"
+          :value="addingDirectory ? otherDirectory : selected?.profileDir ?? ''"
+          :title="addingDirectory ? undefined : selected?.profileDir" :disabled="profileBusy"
+          @change="selectProfile">
           <option value="">{{ t(`${prefix}.chooseProfile`) }}</option>
           <option v-for="option in profileOptions" :key="option.path" :value="option.path" :title="option.path">
             {{ option.label }}
           </option>
+          <option :value="otherDirectory">{{ t(`${prefix}.otherDirectory`) }}</option>
         </select>
       </div>
+    </div>
+
+    <form v-if="addingDirectory" class="dsh-profile-form" @submit.prevent="inspectPath(pathDraft)"
+      @keydown.esc.stop.prevent="!profileBusy && closeDirectoryForm()">
+      <label for="dsh-profile-path" class="label">{{ t(`${prefix}.profileDirectory`) }}</label>
+      <div class="row dsh-profile-input">
+        <input id="dsh-profile-path" ref="pathInput" v-model="pathDraft" type="text" class="input" required
+          :disabled="profileBusy" :placeholder="t('settings.integration.profiles.pathPlaceholder')"
+          aria-describedby="dsh-path-hint" autocomplete="off" spellcheck="false" />
+        <button class="btn" type="button" :disabled="profileBusy" @click="pickDirectory">
+          {{ t('settings.integration.profiles.browseAction') }}
+        </button>
+      </div>
+      <p id="dsh-path-hint" class="card-desc">{{ t(`${prefix}.pathHint`) }}</p>
+      <div class="row dsh-actions">
+        <button class="btn" type="button" :disabled="profileBusy" @click="closeDirectoryForm">{{ t('common.cancel') }}</button>
+        <button class="btn btn-primary" type="submit" :disabled="profileBusy || !pathDraft.trim()">
+          {{ t(`${prefix}.useDirectory`) }}
+        </button>
+      </div>
+    </form>
+    <div v-if="profileError || canRetryProfile" class="row dsh-profile-feedback">
+      <p v-if="profileError" class="result err" role="alert">{{ t(`${prefix}.${profileError.key}`, { error: profileError.detail }) }}</p>
+      <button v-if="canRetryProfile" class="btn" type="button" :disabled="profileBusy || !!operation"
+        @click="inspectPath(requestedPath)">{{ t(`${prefix}.retryConnection`) }}</button>
     </div>
 
     <button type="button" class="agent-disclosure" :aria-expanded="expanded" aria-controls="dsh-settings-details"
@@ -336,8 +403,9 @@ onUnmounted(() => {
           <span class="status-tag" :class="selected.authorized ? 'ok' : 'warn'">
             {{ t(`${prefix}.${selected.authorized ? 'authorized' : 'unauthorized'}`) }}
           </span>
-          <button v-if="selected.authorized || selected.directoryAvailable" class="btn dsh-authorize" type="button"
-            :disabled="profileBusy || operation === 'save'" @click="setAuthorized">
+          <button v-if="selected.authorized || selected.directoryAvailable"
+            class="btn dsh-authorize" type="button"
+            :disabled="addingDirectory || profileBusy || operation === 'save'" @click="setAuthorized">
             {{ t(`${prefix}.${selected.authorized ? 'revoke' : 'grant'}`) }}
           </button>
         </template>
@@ -350,23 +418,6 @@ onUnmounted(() => {
       </div>
       <p v-if="selected && !selected.directoryAvailable" class="card-desc agent-hint">{{ t(`${prefix}.directoryUnavailable`) }}</p>
 
-      <form class="dsh-profile-form" @submit.prevent="inspectPath(pathDraft)">
-        <label for="dsh-profile-path" class="label">{{ t(`${prefix}.profileDirectory`) }}</label>
-        <div class="row dsh-profile-input">
-          <input id="dsh-profile-path" :value="pathDraft" type="text" class="input" :disabled="profileBusy"
-            :placeholder="t('settings.integration.profiles.pathPlaceholder')" aria-describedby="dsh-path-hint"
-            :title="pathDraft" autocomplete="off" spellcheck="false" @input="editPath(($event.target as HTMLInputElement).value)" />
-          <button class="btn" type="button" :disabled="profileBusy" @click="pickDirectory">
-            {{ t('settings.integration.profiles.browseAction') }}
-          </button>
-          <button class="btn" type="submit" :disabled="profileBusy || operation === 'save'">
-            {{ t(`${prefix}.${pathDraft.trim() ? 'inspect' : 'refreshProfiles'}`) }}
-          </button>
-        </div>
-        <p id="dsh-path-hint" class="card-desc">{{ t(`${prefix}.pathHint`) }}</p>
-      </form>
-
-      <p v-if="profileError" class="result err" role="alert">{{ t(`${prefix}.${profileError.key}`, { error: profileError.detail }) }}</p>
       <p v-if="problem" class="result" :class="{ err: problem !== 'unsupported' }" :role="problem === 'unsupported' ? 'status' : 'alert'">
         {{ t(`${prefix}.failure.${problem}`) }}
       </p>
@@ -377,8 +428,8 @@ onUnmounted(() => {
         </p>
         <p v-else-if="applied" class="card-desc" role="status">{{ t(`${prefix}.saved`) }}</p>
         <p v-else-if="dirty" class="card-desc" role="status">{{ t(`${prefix}.unsaved`) }}</p>
-        <button v-if="requiresReload && problem !== 'unsupported' && canReachHost" type="button" class="btn"
-          :disabled="profileBusy || !!operation" @click="requestTakeover(null)">{{ t(`${prefix}.reload`) }}</button>
+        <button v-if="requiresReload && problem !== 'unsupported' && !canRetryProfile && canReachHost" type="button" class="btn"
+          :disabled="addingDirectory || profileBusy || !!operation" @click="requestTakeover(null)">{{ t(`${prefix}.reload`) }}</button>
         <button type="button" class="btn btn-primary" :disabled="!canEdit || !dirty" @click="save">
           {{ t(`${prefix}.save`) }}
         </button>
@@ -423,6 +474,7 @@ onUnmounted(() => {
 }
 .dsh-row,
 .dsh-profile-input,
+.dsh-profile-feedback,
 .dsh-actions,
 .dsh-segmented,
 .dsh-session-summary {
@@ -442,8 +494,17 @@ onUnmounted(() => {
 }
 .dsh-session-summary .label,
 .dsh-session-summary .card-desc,
-.dsh-profile-form > .card-desc {
+.dsh-profile-form > .card-desc,
+.dsh-profile-feedback > p {
   margin: 0;
+}
+.dsh-profile-feedback {
+  justify-content: flex-end;
+  margin-top: var(--space-2);
+}
+.dsh-profile-feedback > p {
+  margin-right: auto;
+  overflow-wrap: anywhere;
 }
 .dsh-profile-form {
   display: grid;
