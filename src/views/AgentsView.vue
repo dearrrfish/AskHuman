@@ -38,6 +38,7 @@ import type {
   ThemeMode,
 } from "../lib/types";
 import Sidebar from "./console/Sidebar.vue";
+import DshWatch, { type DshProfileStatus } from "./console/DshWatch.vue";
 import StatusInd from "./console/StatusInd.vue";
 import BrandBadge from "./setup/BrandBadge.vue";
 import { resolveAgentBadgeId } from "./setup/brandBadges";
@@ -108,6 +109,8 @@ function hostStatusOf(host: ConsoleHost): "online" | "paused" | "offline" | "dis
   if (!host.online) return "offline";
   return host.receivePaused ? "paused" : "online";
 }
+const dshProfiles = ref<DshProfileStatus[]>([]);
+const DSH_WATCH = "dsh-watch";
 // 是否已收到首帧快照（在此之前显示 Loading，而非"暂无 Agent"，避免误导）。
 const loaded = ref(false);
 // 每秒重算一次相对时间与累计时长（与数据推送解耦）。
@@ -484,6 +487,7 @@ function navigate(delta: number): void {
 }
 
 function onKeydown(e: KeyboardEvent): void {
+  if (paneMode.value === "dsh") return;
   const target = e.target as HTMLElement | null;
   if (target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT")) return;
   if (e.key === "ArrowDown") {
@@ -830,7 +834,13 @@ async function onRevoke(): Promise<void> {
 
 // ===== 「＋」新建任务（C4：内嵌右栏，项目锁定）=====
 /** 右栏面板：会话详情 / 内嵌新建任务表单。 */
-const paneMode = ref<"detail" | "newtask">("detail");
+const paneMode = ref<"detail" | "newtask" | "dsh">("detail");
+
+function selectDshWatch(): void {
+  pendingSelect = null;
+  paneMode.value = "dsh";
+  selectedId.value = null;
+}
 const ntProject = ref("");
 const ntHost = ref<string>("local");
 /** 启动成功后 best-effort 自动选中新会话：按 host + (agentKey | cwd + 启动时间) 匹配。 */
@@ -895,10 +905,12 @@ function trySelectLaunched(): void {
 // ===== 生命周期 =====
 const isLoading = computed(() => !loaded.value);
 const isEmpty = computed(
-  () => allAgents.value.length === 0 && recent.value.length === 0 && remoteHosts.value.length === 0
+  () => dshProfiles.value.length === 0 && allAgents.value.length === 0 && recent.value.length === 0 && remoteHosts.value.length === 0
 );
 
 let unlistenAgents: UnlistenFn | null = null;
+let unlistenDsh: UnlistenFn | null = null;
+let unlistenDshOffline: UnlistenFn | null = null;
 let unlistenAway: UnlistenFn | null = null;
 let unlistenDetail: UnlistenFn | null = null;
 let unlistenSettings: UnlistenFn | null = null;
@@ -906,6 +918,28 @@ let unlistenGoto: UnlistenFn | null = null;
 let ticker: number | undefined;
 // URL 预选（open_agents(session) 寻址，R4）：首帧快照到达后生效。
 let pendingSelect: { session: string; targetHost?: string | null } | null = null;
+
+function selectFromSnapshot(): void {
+  if (pendingSelect) {
+    const { session, targetHost } = pendingSelect;
+    if (session === DSH_WATCH && (!targetHost || targetHost === "local")) {
+      if (dshProfiles.value.length) selectDshWatch();
+      return;
+    }
+    const key = sessionSelectionKey(targetHost ?? "local", session);
+    if (allAgents.value.some((agent) => recordSelectionKey(agent) === key)) {
+      pendingSelect = null;
+      selectSession(key);
+    }
+    return;
+  }
+  if (selectedId.value || paneMode.value !== "detail") return;
+  const [mostRecent] = [...allAgents.value].sort(
+    (x, y) => stateWeight(x) - stateWeight(y) || anchor(y) - anchor(x),
+  );
+  if (mostRecent) selectSession(recordSelectionKey(mostRecent));
+  else if (dshProfiles.value.length) selectDshWatch();
+}
 
 function handleDesktopV7Event(ev: DesktopV7Event): void {
   switch (ev.event) {
@@ -918,18 +952,7 @@ function handleDesktopV7Event(ev: DesktopV7Event): void {
         hostFilter.value = "all";
       }
       trySelectLaunched();
-      if (pendingSelect) {
-        const key = sessionSelectionKey(pendingSelect.targetHost ?? "local", pendingSelect.session);
-        if (allAgents.value.some((a) => recordSelectionKey(a) === key)) {
-          selectSession(key);
-          pendingSelect = null;
-        }
-      } else if (!selectedId.value && allAgents.value.length > 0) {
-        const sorted = [...allAgents.value].sort(
-          (x, y) => stateWeight(x) - stateWeight(y) || anchor(y) - anchor(x),
-        );
-        selectSession(recordSelectionKey(sorted[0]));
-      }
+      selectFromSnapshot();
       break;
     }
     case "consoleDetail": {
@@ -1081,18 +1104,15 @@ onMounted(async () => {
     loaded.value = true;
     trySelectLaunched();
     // 预选（URL / goto 事件）或默认选中最近活动的会话。
-    if (pendingSelect) {
-      const key = sessionSelectionKey(pendingSelect.targetHost ?? "local", pendingSelect.session);
-      if (allAgents.value.some((a) => recordSelectionKey(a) === key)) {
-        selectSession(key);
-        pendingSelect = null;
-      }
-    } else if (!selectedId.value && allAgents.value.length > 0) {
-      const sorted = [...allAgents.value].sort(
-        (x, y) => stateWeight(x) - stateWeight(y) || anchor(y) - anchor(x)
-      );
-      selectSession(recordSelectionKey(sorted[0]));
-    }
+    selectFromSnapshot();
+  });
+  unlistenDsh = await listen<DshProfileStatus[]>("dsh-profiles-updated", (e) => {
+    dshProfiles.value = e.payload;
+    if (!dshProfiles.value.length && paneMode.value === "dsh") paneMode.value = "detail";
+    selectFromSnapshot();
+  });
+  unlistenDshOffline = await listen("dsh-profiles-offline", () => {
+    dshProfiles.value = dshProfiles.value.map(profile => ({ ...profile, connected: false, routingEnabled: false }));
   });
   unlistenAway = await listen<AwaySnapshot>("away-updated", (e) => {
     away.value = e.payload ?? emptyAway();
@@ -1121,6 +1141,11 @@ onMounted(async () => {
     const targetHost = e.payload?.targetHost;
     if (targetHost && targetHost !== "local") hostFilter.value = targetHost;
     if (!session) return;
+    if (session === DSH_WATCH && (!targetHost || targetHost === "local")) {
+      if (dshProfiles.value.length) selectDshWatch();
+      else pendingSelect = { session, targetHost };
+      return;
+    }
     const key = sessionSelectionKey(targetHost ?? "local", session);
     if (allAgents.value.some((a) => recordSelectionKey(a) === key)) {
       selectSession(key);
@@ -1165,6 +1190,8 @@ onBeforeUnmount(() => {
     v7ReconnectTimer = null;
   }
   unlistenAgents?.();
+  unlistenDsh?.();
+  unlistenDshOffline?.();
   unlistenAway?.();
   unlistenDetail?.();
   unlistenSettings?.();
@@ -1182,7 +1209,7 @@ onBeforeUnmount(() => {
   <div class="console">
     <header class="con-header" data-tauri-drag-region>
       <span class="con-title" data-tauri-drag-region>{{ t("agents.title") }}</span>
-      <div v-if="!isLoading && !isEmpty" class="seg" role="tablist">
+      <div v-if="!isLoading && !isEmpty && paneMode !== 'dsh'" class="seg" role="tablist">
         <button
           v-for="f in FILTERS"
           :key="f"
@@ -1296,6 +1323,9 @@ onBeforeUnmount(() => {
         :away-modes="awayGlyphs"
         :remote-hosts="remoteHosts"
         :show-host-headers="hasRemoteHosts"
+        :dsh-watch="dshProfiles.length > 0"
+        :dsh-selected="paneMode === 'dsh'"
+        @dsh-watch="selectDshWatch"
         @select="selectSession"
         @plus="onPlus"
         @todos="onOpenTodosPath"
@@ -1310,6 +1340,7 @@ onBeforeUnmount(() => {
           @launched="onLaunched"
           @close="paneMode = 'detail'"
         />
+        <DshWatch v-else-if="paneMode === 'dsh'" :profiles="dshProfiles" />
         <template v-else-if="sel">
           <div class="dt-head">
             <div class="dt-title-row">

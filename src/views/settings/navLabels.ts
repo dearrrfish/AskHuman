@@ -53,7 +53,10 @@ const CHILD_LABEL_KEYS: Readonly<Record<string, string>> = {
 export function routeLabel(route: SettingsRoute, t: Translate): string {
   if (!isPage(route.page)) return "";
   if (route.child === "") return t(pageLabelKey(route.page));
-  if (route.page === "agents") return AGENT_TITLES[route.child as AgentId] ?? route.child;
+  if (route.page === "agents") {
+    if (route.child === "dsh") return t("settings.integration.dsh.title");
+    return AGENT_TITLES[route.child as AgentId] ?? route.child;
+  }
   const key = CHILD_LABEL_KEYS[route.child];
   return key ? t(key) : route.child;
 }

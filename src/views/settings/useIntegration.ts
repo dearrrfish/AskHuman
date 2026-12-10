@@ -46,6 +46,30 @@ import type { SettingsCore } from "./context";
 
 const PI_MINIMUM_VERSION = "0.82.0";
 
+// 各 Agent 的展示信息。Codex 没有「超时 Hook」概念（hasTimeoutHook=false），
+// 且无法延长 CLI 超时，故推荐 MCP；Cursor / Claude Code 有可靠超时 Hook，推荐 CLI。
+// `hasCli`：是否提供 CLI 档（超时 Hook 方案）。Grok 的 Composer CLI 会自动后台化，
+// 超时不可靠，故仅 None|Mcp 两态。`instructionKind`：指令载体（规则文件 vs skill）。
+// Codex's carrier is the SessionStart hook ("hook"): the protocol is injected at session start
+// instead of living in a static AGENTS.md block.
+export const AGENTS: readonly {
+  id: AgentId;
+  title: string;
+  hasTimeoutHook: boolean;
+  hasCli: boolean;
+  hasMcp: boolean;
+  instructionKind: "rule" | "skill" | "hook";
+  recommended: AgentMode;
+}[] = [
+  { id: "cursor", title: "Cursor", hasTimeoutHook: true, hasCli: true, hasMcp: true, instructionKind: "rule", recommended: "cli" },
+  { id: "claude", title: "Claude Code", hasTimeoutHook: true, hasCli: true, hasMcp: true, instructionKind: "rule", recommended: "cli" },
+  { id: "codex", title: "Codex", hasTimeoutHook: false, hasCli: true, hasMcp: true, instructionKind: "hook", recommended: "mcp" },
+  { id: "grok", title: "Grok", hasTimeoutHook: false, hasCli: false, hasMcp: true, instructionKind: "skill", recommended: "mcp" },
+  { id: "antigravity", title: "Antigravity", hasTimeoutHook: false, hasCli: true, hasMcp: true, instructionKind: "rule", recommended: "mcp" },
+  { id: "pi", title: "Pi", hasTimeoutHook: true, hasCli: true, hasMcp: false, instructionKind: "rule", recommended: "cli" },
+  { id: "dsh", title: "DeepSeek Harness", hasTimeoutHook: true, hasCli: true, hasMcp: true, instructionKind: "rule", recommended: "cli" },
+];
+
 export function useIntegration(
   core: SettingsCore,
   tasks: {
@@ -78,30 +102,6 @@ export function useIntegration(
   const promptAgent = ref<AgentId | "">("");
   const promptSupportsCli = computed(() => !promptAgent.value || AGENTS.find((agent) => agent.id === promptAgent.value)?.hasCli);
   const promptSupportsMcp = computed(() => !promptAgent.value || AGENTS.find((agent) => agent.id === promptAgent.value)?.hasMcp);
-
-  // 各 Agent 的展示信息。Codex 没有「超时 Hook」概念（hasTimeoutHook=false），
-  // 且无法延长 CLI 超时，故推荐 MCP；Cursor / Claude Code 有可靠超时 Hook，推荐 CLI。
-  // `hasCli`：是否提供 CLI 档（超时 Hook 方案）。Grok 的 Composer CLI 会自动后台化，
-  // 超时不可靠，故仅 None|Mcp 两态。`instructionKind`：指令载体（规则文件 vs skill）。
-  // Codex's carrier is the SessionStart hook ("hook"): the protocol is injected at session start
-  // instead of living in a static AGENTS.md block.
-  const AGENTS: {
-    id: AgentId;
-    title: string;
-    hasTimeoutHook: boolean;
-    hasCli: boolean;
-    hasMcp: boolean;
-    instructionKind: "rule" | "skill" | "hook";
-    recommended: AgentMode;
-  }[] = [
-    { id: "cursor", title: "Cursor", hasTimeoutHook: true, hasCli: true, hasMcp: true, instructionKind: "rule", recommended: "cli" },
-    { id: "claude", title: "Claude Code", hasTimeoutHook: true, hasCli: true, hasMcp: true, instructionKind: "rule", recommended: "cli" },
-    { id: "codex", title: "Codex", hasTimeoutHook: false, hasCli: true, hasMcp: true, instructionKind: "hook", recommended: "mcp" },
-    { id: "grok", title: "Grok", hasTimeoutHook: false, hasCli: false, hasMcp: true, instructionKind: "skill", recommended: "mcp" },
-    { id: "antigravity", title: "Antigravity", hasTimeoutHook: false, hasCli: true, hasMcp: true, instructionKind: "rule", recommended: "mcp" },
-    { id: "pi", title: "Pi", hasTimeoutHook: true, hasCli: true, hasMcp: false, instructionKind: "rule", recommended: "cli" },
-    { id: "dsh", title: "DeepSeek Harness", hasTimeoutHook: true, hasCli: true, hasMcp: true, instructionKind: "rule", recommended: "cli" },
-  ];
 
   const emptyMode = (): AgentModeStatus => ({
     mode: "none",

@@ -459,6 +459,7 @@ async fn forward(
         message.text
     );
     let mut task = crate::ipc::TaskRequest {
+        dsh_origin: None,
         caller_cwd: Some(info.worktree.to_string_lossy().to_string()),
         native_request_id: None,
         message,

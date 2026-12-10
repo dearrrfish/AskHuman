@@ -169,6 +169,7 @@ describe("BrandBadge", () => {
 
     expect(resolveAgentBadgeId("codex")).toBe("codex");
     expect(resolveAgentBadgeId("Claude")).toBe("claude");
+    expect(resolveAgentBadgeId("DSH")).toBe("dsh");
     expect(resolveAgentBadgeId("")).toBe("askhuman");
     expect(resolveAgentBadgeId(undefined)).toBe("askhuman");
     expect(resolveAgentBadgeId("custom-cli")).toBe("askhuman");

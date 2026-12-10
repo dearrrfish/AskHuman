@@ -71,7 +71,7 @@ public final class AnswerComposer {
         let draft = drafts.draft(key: key)
         let stored = draft?.answers ?? []
         // A single-choice live queue (older Macs' What's next, every Stop confirmation) takes one task.
-        todoIds = ask.selectOnly ? [] : Array((draft?.todoIds ?? []).prefix(ask.listsTodoQueue && ask.single ? 1 : Wire.maxPickedTodos))
+        todoIds = ask.selectOnly || ask.dshBridge ? [] : Array((draft?.todoIds ?? []).prefix(ask.listsTodoQueue && ask.single ? 1 : Wire.maxPickedTodos))
         // Notes belong to a request that offered them: the Mac would drop them from any other.
         let restored = ask.annotatable || ask.isNote ? Self.restoredAnnotations(draft?.annotations ?? []) : []
         annotations = restored
@@ -89,6 +89,11 @@ public final class AnswerComposer {
             } else if ask.selectOnly {
                 answer.text = ""
                 answer.attachments = []
+            } else if ask.dshBridge {
+                answer.attachments = []
+                if ask.single, !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    answer.selected = []
+                }
             }
             return answer
         }
@@ -208,7 +213,7 @@ public final class AnswerComposer {
 
     /// Attachments of the whole form; the Mac accepts a handful per request.
     public var attachmentCount: Int { answers.reduce(0) { $0 + $1.attachments.count } }
-    public var canAttachMore: Bool { !selectOnly && attachmentCount < Wire.maxReplyAttachments }
+    public var canAttachMore: Bool { !selectOnly && !ask.dshBridge && attachmentCount < Wire.maxReplyAttachments }
 
     // MARK: editing
 
@@ -227,6 +232,7 @@ public final class AnswerComposer {
             todoIds = []
         } else if single {
             selected = [option]
+            if ask.dshBridge { answers[question].text = "" }
         } else {
             selected.append(option)
             selected.sort()
@@ -250,7 +256,7 @@ public final class AnswerComposer {
     }
 
     private func applyTodoIds(_ ids: [String], recordEdit: Bool) {
-        guard !selectOnly else { return }
+        guard !selectOnly, !ask.dshBridge else { return }
         let ids = Array(ids.prefix(ask.listsTodoQueue && single ? 1 : Wire.maxPickedTodos))
         guard ids != todoIds else { return }
         todoIds = ids
@@ -288,6 +294,9 @@ public final class AnswerComposer {
     public func setText(_ text: String, question: Int) {
         guard answers.indices.contains(question), !selectOnly, answers[question].text != text else { return }
         answers[question].text = String(text.prefix(Wire.maxAnswerTextChars))
+        if ask.dshBridge, single, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            answers[question].selected = []
+        }
         noteEdit(question: question)
         changed()
     }
@@ -301,7 +310,9 @@ public final class AnswerComposer {
     /// Stores the bytes of a new attachment next to the draft and lists it under the question.
     @discardableResult
     public func addAttachment(name: String, mime: String, data: Data, isImage: Bool, question: Int) throws -> DraftAttachment {
-        guard answers.indices.contains(question), !selectOnly else { throw BackendError.invalid("This question takes no attachments.") }
+        guard answers.indices.contains(question), !selectOnly, !ask.dshBridge else {
+            throw BackendError.invalid("This question takes no attachments.")
+        }
         guard data.count <= Wire.maxAssetBytes else { throw BackendError.tooLarge }
         guard attachmentCount < Wire.maxReplyAttachments else {
             throw BackendError.invalid("At most \(Wire.maxReplyAttachments) attachments per reply.")

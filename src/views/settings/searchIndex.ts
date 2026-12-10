@@ -4,7 +4,7 @@
 // A hit opens the place and lights up the element, so every `element` below is the `id` of a group or
 // row in that page (searchIndex.test.ts keeps the two in step).
 import type { AgentId } from "../../lib/types";
-import { AGENT_IDS, IM_CHANNEL_IDS, isValidRoute, type NavLimits, type ResolvedTarget, type SettingsRoute } from "./nav";
+import { AGENT_IDS, IM_CHANNEL_IDS, agentModeTarget, isValidRoute, type NavLimits, type ResolvedTarget, type SettingsRoute } from "./nav";
 import { AGENT_TITLES, routeCrumb, routeLabel, type Translate } from "./navLabels";
 
 export interface SearchEntry extends ResolvedTarget {
@@ -192,7 +192,7 @@ export function buildSearchIndex(deps: SearchIndexDeps): SearchEntry[] {
     const route = at("agents", id);
     const name = AGENT_TITLES[id];
     addPlace(route, ["Agent"]);
-    add(route, `integration-${id}`, `${name} · ${t("settings.ui.agent.mode")}`, [
+    add(route, agentModeTarget(id), `${name} · ${t("settings.ui.agent.mode")}`, [
       t("settings.integration.modeCli"),
       t("settings.integration.modeMcp"),
       t("settings.integration.modeNone"),
@@ -230,6 +230,13 @@ export function buildSearchIndex(deps: SearchIndexDeps): SearchEntry[] {
       ]);
     }
   }
+  const dsh = at("agents", "dsh");
+  add(dsh, "integration-dsh", routeLabel(dsh, t), [
+    "DSH",
+    "DeepSeek Harness profile",
+    ...["knownProfiles", "profileDirectory", "authorization", "connection", "takeover", "mode.specific", "confirmStop"]
+      .map((key) => t(`settings.integration.dsh.${key}`)),
+  ]);
   add(at("agents", "cursor"), "cursor-desktop", t("cursorDesktop.title"), [t("cursorDesktop.hint")]);
   add(at("agents", "cursor"), "cursor-max", t("settings.cursorMax.title"), [
     t("settings.cursorMax.description"),

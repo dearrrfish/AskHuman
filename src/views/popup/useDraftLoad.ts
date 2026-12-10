@@ -11,6 +11,8 @@ import type { AttachmentAnnotationGroup, DraftLoad, ImageAttachment, UserAnnotat
 import { fileName } from "./dropFeedback";
 
 export interface DraftLoadDeps {
+  dshBridge: Readonly<Ref<boolean>>;
+  single: Readonly<Ref<boolean>>;
   /** The questions of the card: a chosen option is only taken when the card has an option with that text. */
   questions: Ref<ReadonlyArray<{ predefinedOptions: ReadonlyArray<{ text: string }> }>>;
   chosenByQ: Ref<string[][]>;
@@ -32,17 +34,26 @@ export function useDraftLoad(deps: DraftLoadDeps) {
   /** Put a claimed draft into the form, filling only what is still empty. */
   function applyDraft(draft: DraftLoad, options?: { silent?: boolean }): void {
     const known = deps.questions.value;
+    const dsh = deps.dshBridge.value;
+    const exclusive = dsh && deps.single.value;
     draft.answers.forEach((answer, index) => {
       const question = known[index];
       if (!question) return;
-      if ((deps.chosenByQ.value[index] ?? []).length === 0) {
+      const hasSelection = (deps.chosenByQ.value[index] ?? []).length > 0;
+      const hasText = !!deps.inputByQ.value[index]?.trim();
+      let selected = hasSelection;
+      if (!hasSelection && (!exclusive || (!hasText && !answer.userInput.trim()))) {
         const offered = new Set(question.predefinedOptions.map(option => option.text));
         const chosen = answer.selectedOptions.filter(text => offered.has(text));
-        if (chosen.length > 0) deps.chosenByQ.value[index] = chosen;
+        if (chosen.length > 0) {
+          deps.chosenByQ.value[index] = exclusive ? chosen.slice(0, 1) : chosen;
+          selected = true;
+        }
       }
-      if ((deps.inputByQ.value[index] ?? "").trim() === "" && answer.userInput !== "") {
+      if (!hasText && answer.userInput !== "" && !(exclusive && selected)) {
         deps.inputByQ.value[index] = answer.userInput;
       }
+      if (dsh) return;
       if ((deps.imagesByQ.value[index] ?? []).length === 0 && answer.images.length > 0) {
         deps.imagesByQ.value[index] = [...answer.images];
       }
@@ -51,11 +62,12 @@ export function useDraftLoad(deps: DraftLoadDeps) {
       }
     });
     if (draft.annotations.length > 0) deps.restoreNotes(draft.annotations);
-    if (draft.attachmentAnnotations?.length) {
+    if (!dsh && draft.attachmentAnnotations?.length) {
       deps.restoreAttachmentAnnotations?.(draft.attachmentAnnotations);
     }
-    if (!options?.silent || draft.missingImages > 0) {
-      draftNotice.value = { missingImages: draft.missingImages };
+    const missingImages = dsh ? 0 : draft.missingImages;
+    if (!options?.silent || missingImages > 0) {
+      draftNotice.value = { missingImages };
     }
     void nextTick(() => {
       draft.answers.forEach((answer, index) => {

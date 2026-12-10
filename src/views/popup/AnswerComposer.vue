@@ -16,6 +16,7 @@ const {
   inputByQ,
   isNote,
   noteReplyDisabled,
+  dshBridge,
   imagesByQ,
   replyFilesByQ,
   expandedQ,
@@ -124,7 +125,7 @@ function handlePickFiles() {
             @mousedown="onComposerMouseDown(qIndex)"
             @click="onComposerClick(qIndex)"
           ></textarea>
-          <div v-if="isExpanded" class="composer-actions">
+          <div v-if="isExpanded && (speechSupported || !dshBridge || $slots.actions)" class="composer-actions">
             <!-- A note group page puts "Done" here, before the field's own buttons. -->
             <slot name="actions" />
             <button
@@ -156,6 +157,7 @@ function handlePickFiles() {
               </svg>
             </button>
             <button
+              v-if="!dshBridge"
               class="img-btn"
               type="button"
               :disabled="noteReplyDisabled"

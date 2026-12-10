@@ -23,6 +23,7 @@ function init(id: string): PopupInit {
     theme: "light", alwaysOnTop: false, sourceName: "Codex", project: "/project", projectName: "project",
     language: "en", warm: true,
     interaction: { type: "ask", request: { id, isMarkdown: true, selectOnly: false, single: false, outputFormat: "text",
+      ...(id === "dsh-stop" ? { dshBridge: true } : {}),
       message: { text: "", files: [] }, questions: [{ message: `Question of ${id}`, predefinedOptions: [] }] } },
   } as PopupInit;
 }
@@ -130,6 +131,18 @@ describe("a form's pinned answer editor in a window that holds several forms", (
     expect(form.ctx.dockedComposerQ.value).toBe(0);
     expect(dockTargetOf(form).contains(form.textarea)).toBe(true);
     expect(dockOf(form).style.display).not.toBe("none");
+  });
+
+  it("hides the attachment picker for DSH requests and keeps it for ordinary questions", async () => {
+    const dsh = await mountForm("dsh-stop");
+    expect(dsh.wrapper.find(".img-btn").exists()).toBe(false);
+    expect(dsh.textarea.disabled).toBe(false);
+
+    const ordinary = await mountForm("ordinary");
+    const fileInput = ordinary.wrapper.get<HTMLInputElement>('input[type="file"]');
+    const openPicker = vi.spyOn(fileInput.element, "click");
+    await ordinary.wrapper.get(".img-btn").trigger("click");
+    expect(openPicker).toHaveBeenCalledOnce();
   });
 
   it("gives every form its own dock target id", async () => {

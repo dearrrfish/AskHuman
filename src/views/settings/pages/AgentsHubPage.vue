@@ -109,7 +109,7 @@ const updateParts = computed(() => {
         :key="agent.id"
         link
         :title="agent.title"
-        :desc="ownStyleLine(agent.id)"
+        :desc="ownStyleLine(agent.id) ?? (agent.id === 'dsh' ? t('settings.integration.dsh.detailsHint') : undefined)"
         :data-testid="`agent-row-${agent.id}`"
         @click="navigate({ page: 'agents', child: agent.id })"
       >
@@ -132,6 +132,16 @@ const updateParts = computed(() => {
         </SPill>
       </SRow>
     </template>
+    <SRow
+      v-if="integrationLoading"
+      link
+      :title="t('settings.integration.dsh.title')"
+      :desc="t('settings.integration.dsh.detailsHint')"
+      data-testid="agent-row-dsh"
+      @click="navigate({ page: 'agents', child: 'dsh' })"
+    >
+      <template #lead><BrandBadge id="dsh" :label="t('settings.integration.dsh.title')" size="row" /></template>
+    </SRow>
   </SGroup>
 
   <ManualPromptGroup />

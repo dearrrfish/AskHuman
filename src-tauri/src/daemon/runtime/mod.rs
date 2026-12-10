@@ -21,6 +21,7 @@ use crate::channels::Channel;
 use crate::client;
 use crate::config::AppConfig;
 use crate::dingtalk::router::DdRouter;
+use crate::dsh_bridge::takeover::{self, LinkVersion as SettingsLinkVersion};
 use crate::feishu::router::FsRouter;
 use crate::i18n::Lang;
 use crate::ipc::{
@@ -45,6 +46,8 @@ mod conn_slot;
 mod cursor_reports;
 mod detect;
 mod dsh_link;
+mod dsh_presence;
+mod dsh_settings;
 mod failure_confirmation;
 mod fork;
 mod inbound;
@@ -432,6 +435,8 @@ struct ServerState {
     update: Mutex<UpdateSnapshot>,
     /// Agent lifecycle registry (lifecycle tracking spec D3).
     agents: Arc<AgentRegistry>,
+    dsh_presence: dsh_presence::Profiles,
+    dsh_settings: dsh_settings::Connections,
     agent_controls: crate::agents::control::ControlStore,
     /// Antigravity sub-agent conversations folded into the conversation that started them (spec
     /// D17). In memory only; found again from the transcripts after a restart.
@@ -580,6 +585,8 @@ fn build_test_state(
         config: Mutex::new(config),
         update: Mutex::new(Default::default()),
         agents: Arc::new(AgentRegistry::new()),
+        dsh_presence: Default::default(),
+        dsh_settings: Default::default(),
         agent_controls: crate::agents::control::ControlStore::new(directory.join("controls")),
         antigravity_trees: Default::default(),
         interject: crate::agents::interject::InterjectStore::load_from(
@@ -1323,6 +1330,8 @@ async fn serve(
         )),
         update: Mutex::new(init_update_snapshot()),
         agents,
+        dsh_presence: Default::default(),
+        dsh_settings: Default::default(),
         agent_controls: crate::agents::control::ControlStore::load(),
         antigravity_trees: Default::default(),
         failure_confirmations,
@@ -1368,6 +1377,10 @@ async fn serve(
                 } else if let Err(error) = recovery.maintain() {
                     log(&format!("cannot maintain recovery callers: {error}"));
                 }
+                if state.dsh_presence.refresh() {
+                    broadcast_agents_state(&state);
+                }
+                state.dsh_settings.refresh();
                 recovery.repair_surfaces(&state).await;
                 if let Err(error) = cursor_reports::maintain(&state).await {
                     log(&format!("cannot retain Cursor away reports: {error}"));
@@ -1904,6 +1917,11 @@ enum Control {
         version: u32,
         operation: serde_json::Value,
     },
+    DshWatch(
+        crate::dsh_bridge::Permit,
+        crate::dsh_bridge::presence::Snapshot,
+    ),
+    DshSettings(takeover::Role, SettingsLinkVersion),
     Submit(Box<TaskRequest>),
     SubmitConfirm(Box<ConfirmTask>),
     Gui(String),
@@ -1952,6 +1970,7 @@ impl SessionInterjections {
             || task.popup_kind() != crate::ipc::PopupRequestKind::Ask
             || task.native_request_id.is_some()
             || task.ask_user_question
+            || task.dsh_origin.is_some()
         {
             return None;
         }
@@ -2070,10 +2089,19 @@ async fn handle_conn(stream: Stream, state: Arc<ServerState>) {
     let mut w: Writer = Box::new(w);
 
     let control = control_loop(&mut reader, &mut w, &state).await;
-    let passive = matches!(control, Control::PassiveClosed);
+    let passive = matches!(control, Control::PassiveClosed | Control::DshWatch(..));
     match control {
         Control::Recover { version, operation } => {
             live_update::handle(version, operation, reader, w, &state).await
+        }
+        Control::DshWatch(permit, snapshot) => {
+            dsh_presence::handle(reader, w, &state, permit, snapshot).await
+        }
+        Control::DshSettings(role, version) => {
+            // Settings sockets do not keep the daemon alive or reset its idle clock.
+            state.active.fetch_sub(1, Ordering::SeqCst);
+            dsh_settings::handle(reader, w, &state, role, version).await;
+            return;
         }
         Control::Submit(task) => handle_submit(*task, reader, w, &state).await,
         Control::SubmitConfirm(task) => handle_submit_confirm(*task, reader, w, &state).await,
@@ -2254,6 +2282,9 @@ fn assess_hello_staleness(
 /// 控制阶段：处理 Hello / Status / Stop（即时应答）；遇到 Submit / GuiHello 返回以便接管连接。
 async fn control_loop(reader: &mut Reader, w: &mut Writer, state: &Arc<ServerState>) -> Control {
     let mut negotiated_v7 = false;
+    let mut dsh_negotiated = false;
+    let mut dsh_watch_version = 0;
+    let mut dsh_settings_version: Option<SettingsLinkVersion> = None;
     loop {
         let msg: Option<ClientMsg> = match ipc::read_msg(reader).await {
             Ok(m) => m,
@@ -2291,7 +2322,29 @@ async fn control_loop(reader: &mut Reader, w: &mut Writer, state: &Arc<ServerSta
                 return Control::Closed
             }
             ClientMsg::Recover { version, operation } => {
-                return Control::Recover { version, operation }
+                if operation["op"].as_str() == Some("dshSubmit") && !dsh_negotiated {
+                    return Control::Closed;
+                }
+                return Control::Recover { version, operation };
+            }
+            ClientMsg::DshWatch {
+                version,
+                permit,
+                snapshot,
+            } => {
+                if version != crate::dsh_bridge::presence::VERSION || dsh_watch_version != version {
+                    return Control::Closed;
+                }
+                return Control::DshWatch(permit, snapshot);
+            }
+            ClientMsg::DshSettings { version, role } => {
+                let Some(version) = SettingsLinkVersion::from_wire(version) else {
+                    return Control::PassiveClosed;
+                };
+                if !dsh_settings_version.is_some_and(|advertised| advertised >= version) {
+                    return Control::PassiveClosed;
+                }
+                return Control::DshSettings(role, version);
             }
             ClientMsg::CodexDesktop { operation } => {
                 let result = crate::codex_desktop::shared().execute(operation).await;
@@ -2574,6 +2627,17 @@ async fn control_loop(reader: &mut Reader, w: &mut Writer, state: &Arc<ServerSta
                         .recovery
                         .as_ref()
                         .map_or(0, |_| super::recovery::VERSION),
+                    dsh_bridge_version: state
+                        .recovery
+                        .as_ref()
+                        .map_or(0, |_| crate::dsh_bridge::VERSION),
+                    dsh_watch_version: state
+                        .recovery
+                        .as_ref()
+                        .map_or(0, |_| crate::dsh_bridge::presence::VERSION),
+                    dsh_settings_version: takeover::VERSION,
+                    dsh_settings_catalog_version: takeover::CATALOG_VERSION,
+                    dsh_profiles: subs::dsh_profiles(state),
                     development_verification_version: crate::development::CAPABILITY_VERSION,
                     development_remote_outlets: with_ios(
                         available_im_channels(&state.config_snapshot()),
@@ -2607,7 +2671,16 @@ async fn control_loop(reader: &mut Reader, w: &mut Writer, state: &Arc<ServerSta
                     popup_host_adopted,
                     popup_host_reloadable,
                 };
-                let _ = ipc::write_msg(w, &ServerMsg::Status(info)).await;
+                let bridge = info.dsh_bridge_version;
+                let watch = info.dsh_watch_version;
+                let settings = SettingsLinkVersion::advertised(
+                    info.dsh_settings_version,
+                    info.dsh_settings_catalog_version,
+                );
+                let sent = ipc::write_msg(w, &ServerMsg::Status(info)).await.is_ok();
+                dsh_negotiated = sent && bridge != 0;
+                dsh_watch_version = if sent { watch } else { 0 };
+                dsh_settings_version = if sent { settings } else { None };
             }
             ClientMsg::Stop { force } => {
                 if force {
@@ -4095,9 +4168,19 @@ fn release_todo_claims(kind: AgentKind, session_id: &str) {
 async fn handle_submit(
     task: TaskRequest,
     reader: Reader,
-    writer: Writer,
+    mut writer: Writer,
     state: &Arc<ServerState>,
 ) {
+    if task.claims_dsh_origin() {
+        let _ = ipc::write_msg(
+            &mut writer,
+            &ServerMsg::Error {
+                message: "DSH questions require the authorized bridge".into(),
+            },
+        )
+        .await;
+        return;
+    }
     handle_submit_recoverable(task, reader, writer, state, None).await;
 }
 
@@ -4136,17 +4219,20 @@ async fn handle_submit_recoverable(
         .await;
         return;
     }
-    adopt_antigravity_session_candidate(&mut task, &state.agents);
+    let dsh_bridge = task.dsh_origin.is_some();
+    if !dsh_bridge {
+        adopt_antigravity_session_candidate(&mut task, &state.agents);
+        let project = crate::project::for_session(
+            task.agent_kind.as_deref(),
+            task.agent_session_id.as_deref(),
+            std::path::Path::new(task.caller_cwd.as_deref().unwrap_or(&task.project)),
+        );
+        if !project.is_empty() && task.message.development.is_none() {
+            task.project = project;
+        }
+    }
     // 性能埋点关联 id（CLI 透传；空=关闭）。daemon 自身启动时无 ASKHUMAN_PERF env，
     // 故各阶段标记一律以本字段非空为开关（见 perf 模块说明）。
-    let project = crate::project::for_session(
-        task.agent_kind.as_deref(),
-        task.agent_session_id.as_deref(),
-        std::path::Path::new(task.caller_cwd.as_deref().unwrap_or(&task.project)),
-    );
-    if !project.is_empty() && task.message.development.is_none() {
-        task.project = project;
-    }
     let perf_id = task.perf_id.clone();
     let perf_autodismiss = task.perf_autodismiss;
     crate::perf::mark(&perf_id, "dmn.submit_recv");
@@ -4174,11 +4260,15 @@ async fn handle_submit_recoverable(
     // 方案5(b)：家族 + 会话来自 CLI 的 env 探测（即时、零 ps）；进程 pid 改由 daemon 从 `caller_pid`
     // 异步 walk（见下 spawn_agent_resolve）。这里先用「能即时拿到的」刷新一次（env 有家族+会话 →
     // 按 session 刷新，pid 此刻通常为 None；旧 CLI 仍可能带 pid），async 完成后再补 pid / MCP 兜底。
-    let kind_env = task.agent_kind.as_deref().and_then(AgentKind::parse);
+    let kind_env = if dsh_bridge {
+        None
+    } else {
+        task.agent_kind.as_deref().and_then(AgentKind::parse)
+    };
     let sid_env = task.agent_session_id.clone();
     let from_mcp = task.from_mcp;
     let register_working = marks_session_working(auto, from_mcp, task.native_request_id.as_deref());
-    let caller_pid = task.caller_pid;
+    let caller_pid = if dsh_bridge { 0 } else { task.caller_pid };
     let cwd = Some(task.project.clone()).filter(|s| !s.trim().is_empty());
     let changed = match (kind_env, sid_env.clone(), task.agent_pid) {
         _ if crate::agents::failure::is_card_id(task.native_request_id.as_deref())
@@ -4248,7 +4338,7 @@ async fn handle_submit_recoverable(
     if original.is_none() {
         match cursor_reports::saved_receipt(&task, recovery.as_deref()) {
             Ok(Some(reply)) => {
-                finish_auto_reply(state, &task, reply, &mut w).await;
+                finish_auto_reply(state, &task, reply, &mut w, None).await;
                 return;
             }
             Ok(None) => {}
@@ -4261,7 +4351,8 @@ async fn handle_submit_recoverable(
             crate::daemon::away::Verdict::Deliver => None,
             crate::daemon::away::Verdict::Escalated(reason) => Some(reason),
             crate::daemon::away::Verdict::Reply(reply) => {
-                finish_auto_reply(state, &task, reply, &mut w).await;
+                let automatic_recovery = recovery.as_deref().filter(|_| task.dsh_origin.is_some());
+                finish_auto_reply(state, &task, reply, &mut w, automatic_recovery).await;
                 return;
             }
         },
@@ -4274,7 +4365,7 @@ async fn handle_submit_recoverable(
     if original.is_none() {
         match cursor_reports::intercept(state, &task, escalated, recovery.as_deref()).await {
             Ok(Some(reply)) => {
-                finish_auto_reply(state, &task, reply, &mut w).await;
+                finish_auto_reply(state, &task, reply, &mut w, None).await;
                 return;
             }
             Ok(None) => {}

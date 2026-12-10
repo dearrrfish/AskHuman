@@ -12,6 +12,7 @@ on:
       - "flake.nix"
       - "flake.lock"
       - "nix/**"
+      - "integrations/dsh/**"
       - "docs/nix/**"
       - "docs/public/ios/**"
       - "docs/wiki/ios-broker*.md"

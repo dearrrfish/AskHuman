@@ -93,10 +93,13 @@ describe("AgentsHubPage", () => {
     it("has a row for every Agent, in order, with its mark and name", () => {
       const { wrapper } = mountHub();
       const rows = wrapper.findAll('#agents-list [data-testid^="agent-row-"]');
-      expect(rows.map((row) => row.get(".sx-row-label").text())).toEqual(AGENT_DEFINITIONS.map((agent) => agent.title));
-      expect(rows.map((row) => row.get(".brand-badge").attributes("data-badge"))).toEqual(
-        AGENT_DEFINITIONS.map((agent) => agent.id),
-      );
+      expect(rows.map((row) => row.get(".sx-row-label").text())).toEqual([
+        ...AGENT_DEFINITIONS.map((agent) => agent.title),
+      ]);
+      expect(rows.map((row) => row.get(".brand-badge").attributes("data-badge"))).toEqual([
+        ...AGENT_DEFINITIONS.map((agent) => agent.id),
+      ]);
+      expect(rowOf(wrapper, "dsh").get(".sx-row-sub").text()).toBe(t("settings.integration.dsh.detailsHint"));
     });
 
     it("opens an Agent's page from its row", async () => {
@@ -189,10 +192,13 @@ describe("AgentsHubPage", () => {
       expect(context.collaborationSummary).not.toHaveBeenCalledWith("antigravity");
     });
 
-    it("shows a loading state instead of the rows while the status loads", () => {
-      const { wrapper } = mountHub({ loading: true });
-      expect(wrapper.find('[data-testid^="agent-row-"]').exists()).toBe(false);
+    it("keeps DeepSeek Harness available while other Agent status loads", async () => {
+      const { wrapper, context } = mountHub({ loading: true });
+      const rows = wrapper.findAll('[data-testid^="agent-row-"]');
+      expect(rows.map((row) => row.attributes("data-testid"))).toEqual(["agent-row-dsh"]);
       expect(wrapper.get("#agents-list").text()).toContain(t("common.loading"));
+      await wrapper.get('[data-testid="agent-row-dsh"]').trigger("click");
+      expect(context.navigate).toHaveBeenCalledWith({ page: "agents", child: "dsh" });
     });
   });
 

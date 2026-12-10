@@ -15,8 +15,8 @@ import {
 } from "./nav";
 import { buildSearchIndex, matchesQuery, type AgentSearchFacts, type SearchEntry } from "./searchIndex";
 
-// The page and component sources, to see that an element the index names exists in them.
-const sources = import.meta.glob<string>(["./*.vue", "./pages/*.vue", "./shell/*.vue"], {
+// The component sources and shared route targets, to see that the index names existing elements.
+const sources = import.meta.glob<string>(["./*.vue", "./pages/*.vue", "./shell/*.vue", "./nav.ts"], {
   query: "?raw",
   import: "default",
   eager: true,
@@ -157,6 +157,13 @@ describe("what an Agent's page offers", () => {
 });
 
 describe("wording", () => {
+  it.each([["en", "DSH"], ["zh", "提问接管"]] as const)("finds the DeepSeek Harness page in %s", (locale, query) => {
+    expect(find(build(locale), query)).toContainEqual(expect.objectContaining({
+      route: { page: "agents", child: "dsh" },
+      element: "integration-dsh",
+      title: "DeepSeek Harness",
+    }));
+  });
   it.each([
     ["zh", "窗口置顶", ["提问窗口模式", "独立窗口", "合并窗口"]],
     ["en", "Always on top", ["Question window mode", "window mode"]],

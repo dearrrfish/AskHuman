@@ -15,6 +15,8 @@ const draft = (answers: DraftLoadAnswer[], patch: Partial<DraftLoad> = {}): Draf
 
 function card(questions = 2) {
   const form = {
+    dshBridge: ref(false),
+    single: ref(false),
     questions: ref(Array.from({ length: questions }, () => ({ predefinedOptions: [{ text: "Yes" }, { text: "No" }] }))),
     chosenByQ: ref<string[][]>(Array.from({ length: questions }, () => [])),
     inputByQ: ref<string[]>(Array.from({ length: questions }, () => "")),
@@ -102,6 +104,27 @@ describe("loading a draft into a card", () => {
     const { form, load } = card(1);
     load.applyDraft(draft([answer({ userInput: "first" }), answer({ userInput: "no such question" })]));
     expect(form.inputByQ.value).toEqual(["first"]);
+  });
+
+  it("restores one kind of reply for a single-choice DSH request, and no attachments", () => {
+    const chosen = card(1);
+    chosen.form.dshBridge.value = true;
+    chosen.form.single.value = true;
+    chosen.load.applyDraft(draft([
+      answer({ selectedOptions: ["Yes", "No"], images: [png("a.png")], files: ["/tmp/a.txt"] }),
+    ]));
+    expect(chosen.form.chosenByQ.value[0]).toEqual(["Yes"]);
+    expect(chosen.form.inputByQ.value[0]).toBe("");
+    expect(chosen.form.imagesByQ.value[0]).toEqual([]);
+    expect(chosen.form.replyFilesByQ.value[0]).toEqual([]);
+
+    const typed = card(1);
+    typed.form.dshBridge.value = true;
+    typed.form.single.value = true;
+    typed.load.applyDraft(draft([answer({ selectedOptions: ["No"], userInput: "from before" })]));
+    expect(typed.form.inputByQ.value[0]).toBe("from before");
+    expect(typed.form.chosenByQ.value[0]).toEqual([]);
+    expect(typed.load.draftNotice.value).toEqual({ missingImages: 0 });
   });
 
   it("says how many pictures could not be brought back", () => {

@@ -241,6 +241,9 @@ impl MessagingChannel for FeishuSession {
             return QuestionOutcome::Interrupted;
         }
         if let Some(answer) = saved.answer.take() {
+            if ctx.validate_dsh_answer(&answer).is_err() {
+                return QuestionOutcome::Lost;
+            }
             if let Some(id) = &saved.message_id {
                 let card = finalized_question(
                     ctx,
@@ -276,6 +279,9 @@ impl MessagingChannel for FeishuSession {
                 }
                 Err(error) => {
                     eprintln!("[feishu] card delivery failed: {error}");
+                    if ctx.is_dsh() {
+                        return QuestionOutcome::Lost;
+                    }
                     let _ = ctx.save("feishu", &serde_json::json!({"textMode": true}));
                     return ask_question_text(client, events, &open_id, ctx, preempt).await;
                 }
@@ -288,7 +294,9 @@ impl MessagingChannel for FeishuSession {
             .into_iter()
             .map(|pending| start_attachment_download(client, pending, &attachments, ctx.lang))
             .collect::<Vec<_>>();
-        let mut submission = saved.submission;
+        let mut submission = saved
+            .submission
+            .filter(|answer| ctx.validate_dsh_answer(answer).is_ok());
         let mut finalized_by_callback = false;
         while submission.is_none() {
             let event = if preempt.is_handoff() {
@@ -326,6 +334,12 @@ impl MessagingChannel for FeishuSession {
                                 },
                                 reply.user_input,
                             );
+                            if let Err(error) = ctx.validate_dsh_answer(&answer) {
+                                let _ = ack.send(Some(serde_json::json!({
+                                    "toast": {"type": "error", "content": error},
+                                })));
+                                continue;
+                            }
                             if !ctx
                                 .commit_response(
                                     "feishu",
@@ -376,6 +390,11 @@ impl MessagingChannel for FeishuSession {
                     if event_open_id(&event) != open_id {
                         continue;
                     }
+                    let kind = ack_kind(&event);
+                    if ctx.is_dsh() && kind.is_some() {
+                        let _ = client.send_text(ctx.dsh_attachment_error()).await;
+                        continue;
+                    }
                     if let Some((kind, id, _)) = parse_message(&event) {
                         if matches!(kind.as_str(), "image" | "file") {
                             if !attachments.queue(id.clone(), event.clone()).await {
@@ -393,7 +412,7 @@ impl MessagingChannel for FeishuSession {
                         }
                     }
                     if let Some(reply) = super::conversation::answer_inbound_reply(
-                        ack_kind(&event),
+                        kind,
                         crate::autochannel::AckMode::Card,
                         &message_text(&event),
                         "feishu",
@@ -546,7 +565,8 @@ async fn ask_question_text(
     ctx: &QuestionCtx<'_>,
     preempt: &Preemption,
 ) -> QuestionOutcome {
-    if ctx.note {
+    // The fallback cannot represent the full DSH answer controls.
+    if ctx.note || ctx.is_dsh() {
         return QuestionOutcome::Lost;
     }
     let saved = match ctx.saved::<QuestionProgress>("feishu") {

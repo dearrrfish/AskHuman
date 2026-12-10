@@ -155,6 +155,9 @@ pub struct AskRequest {
     /// set, so a peer that predates the field shows an ordinary question.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo_question: Option<TodoQuestionRef>,
+    /// DSH can receive listed options and plain text, without attachments or other actions.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dsh_bridge: bool,
 }
 
 /// The thread question a card stands for: the todo it was left on and its item on that thread.
@@ -207,7 +210,61 @@ impl AskRequest {
             annotatable: false,
             setup_probe: false,
             todo_question: None,
+            dsh_bridge: false,
         }
+    }
+
+    /// Guard DSH decisions before any channel wins or consumes a reply side effect.
+    pub(crate) fn validate_dsh_answer(
+        &self,
+        result: &ChannelResult,
+        has_directive: bool,
+    ) -> Result<(), &'static str> {
+        if !self.dsh_bridge || result.action == ChannelAction::Cancel {
+            return Ok(());
+        }
+        if has_directive
+            || !result.annotations.is_empty()
+            || !result.attachment_annotations.is_empty()
+            || !result.interjections.is_empty()
+        {
+            return Err("This DSH question accepts only options and plain text.");
+        }
+        if result.answers.len() > self.questions.len() {
+            return Err("The answer names an unknown question.");
+        }
+        // Leave room for JSON escaping and the rest of the bridge frame.
+        let mut remaining_text_bytes = 8 * 1024usize;
+        for (question, answer) in self.questions.iter().zip(&result.answers) {
+            if !answer.images.is_empty()
+                || !answer.files.is_empty()
+                || !answer.todo_ids.is_empty()
+                || !answer.todo_selections.is_empty()
+            {
+                return Err("This DSH question accepts only options and plain text.");
+            }
+            let custom = answer.user_input.as_deref().unwrap_or("");
+            if !custom.trim().is_empty() && !crate::dsh_bridge::valid_text(custom) {
+                return Err("The DSH reply contains unsupported characters.");
+            }
+            remaining_text_bytes = remaining_text_bytes
+                .checked_sub(custom.len())
+                .ok_or("The DSH text answer is too long.")?;
+            let mut selected = std::collections::HashSet::new();
+            if answer.selected_options.iter().any(|label| {
+                !selected.insert(label)
+                    || !question
+                        .predefined_options
+                        .iter()
+                        .any(|option| &option.text == label)
+            }) {
+                return Err("Choose from the listed options.");
+            }
+            if self.single && selected.len() + usize::from(!custom.trim().is_empty()) > 1 {
+                return Err("Choose one option or enter a text answer.");
+            }
+        }
+        Ok(())
     }
 
     /// Whether the todo options of this question are the project's live queue (What's next and
@@ -1036,6 +1093,46 @@ mod tests {
                 .unwrap()
                 .away_report
         );
+    }
+
+    #[test]
+    fn dsh_bridge_validates_plain_text_and_skips_before_a_channel_wins() {
+        let question = Question::new(
+            "Choose or write".into(),
+            vec![OptionItem::new("One", false)],
+        );
+        let mut ask = AskRequest::new(MessagePrompt::default(), vec![question], false);
+        let mut result = ChannelResult {
+            action: ChannelAction::Send,
+            answers: vec![QuestionAnswer::default()],
+            source_channel_id: "popup".into(),
+            annotations: Vec::new(),
+            attachment_annotations: Vec::new(),
+            interjections: Vec::new(),
+        };
+        assert!(serde_json::to_value(&ask)
+            .unwrap()
+            .get("dshBridge")
+            .is_none());
+        ask.dsh_bridge = true;
+        ask.single = true;
+        assert!(ask.validate_dsh_answer(&result, false).is_ok());
+        result.answers[0].selected_options.push("One".into());
+        assert!(ask.validate_dsh_answer(&result, false).is_ok());
+        assert!(ask.validate_dsh_answer(&result, true).is_err());
+        result.answers[0].user_input = Some("新答案".into());
+        assert!(ask.validate_dsh_answer(&result, false).is_err());
+        ask.single = false;
+        assert!(ask.validate_dsh_answer(&result, false).is_ok());
+        result.answers[0].user_input = Some("bad\u{7}text".into());
+        assert!(ask.validate_dsh_answer(&result, false).is_err());
+        result.answers[0].user_input = Some("界".repeat(3000));
+        assert!(ask.validate_dsh_answer(&result, false).is_err());
+        result.answers[0].user_input = None;
+        result.answers[0].files.push("reply.png".into());
+        assert!(ask.validate_dsh_answer(&result, false).is_err());
+        ask.dsh_bridge = false;
+        assert!(ask.validate_dsh_answer(&result, false).is_ok());
     }
 
     #[test]

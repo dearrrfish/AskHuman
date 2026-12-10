@@ -49,6 +49,8 @@ export interface AskRequest {
    * thread and no caller waits for it. Absent = an ordinary question.
    */
   todoQuestion?: { todoId: string; itemId: string };
+  /** DSH requests accept option selections and plain text. */
+  dshBridge?: boolean;
 }
 
 /** Why a question came through away mode: the Agent asked for it, it asked repeatedly, or the user asked it to ask. */

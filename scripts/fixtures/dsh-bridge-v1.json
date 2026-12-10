@@ -1,0 +1,24 @@
+{
+  "check": {"type":"check","version":1,"profileDir":"/profiles/askhuman-e2e"},
+  "ready": {"type":"ready","version":1,"bindingId":"171bddf1-37bf-495e-9d23-76eef354b776"},
+  "rejected": {"type":"rejected","reason":"unsupportedDaemon","submitted":false},
+  "ask": {
+    "type":"ask",
+    "operationId":"4659f4be-463a-44c1-9c38-a9a39b99db60",
+    "sessionId":"test-session",
+    "sessionCwd":"/projects/example",
+    "cwd":"/projects/example/src",
+    "questions":[
+      {"id":"first","question":"需要哪些内容？","header":"发布","detail":"附加说明","options":[{"label":"日志","description":"附上运行状态"},{"label":"截图"}],"multiSelect":true},
+      {"id":"last","question":"需要备注吗？"}
+    ]
+  },
+  "accepted": {"type":"accepted","operationId":"4659f4be-463a-44c1-9c38-a9a39b99db60","requestId":"5ac7b83f-2cd2-452e-8414-241ebe53e01c"},
+  "answer": {"type":"final","operationId":"4659f4be-463a-44c1-9c38-a9a39b99db60","status":"answer","answers":[{"questionIndex":0,"selectedIndices":[1],"custom":"补充文字"}]},
+  "humanCancel": {"type":"final","operationId":"4659f4be-463a-44c1-9c38-a9a39b99db60","status":"cancel"},
+  "autoReply": {"type":"final","operationId":"4659f4be-463a-44c1-9c38-a9a39b99db60","status":"autoReply","reason":"mute"},
+  "unknown": {"type":"final","operationId":"4659f4be-463a-44c1-9c38-a9a39b99db60","status":"unknown"},
+  "aborted": {"type":"final","operationId":"4659f4be-463a-44c1-9c38-a9a39b99db60","status":"aborted"},
+  "cancel": {"type":"cancel","operationId":"4659f4be-463a-44c1-9c38-a9a39b99db60"},
+  "delivered": {"type":"delivered","operationId":"4659f4be-463a-44c1-9c38-a9a39b99db60"}
+}

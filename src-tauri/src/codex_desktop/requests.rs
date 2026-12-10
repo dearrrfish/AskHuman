@@ -135,6 +135,7 @@ fn prepare(sid: &str, s: &Session, r: &Value) -> Option<ClientMsg> {
                 })
                 .collect::<Option<Vec<_>>>()?;
             Some(ClientMsg::Submit(ipc::TaskRequest {
+                dsh_origin: None,
                 caller_cwd: None,
                 native_request_id: Some(format!("{:?}:{}", s.owner, r["id"])),
                 message: MessagePrompt::default(),

@@ -101,7 +101,7 @@ private struct QuestionCard: View {
         AttachmentIntake(
             state: composer.attachmentPreparation(for: index),
             remaining: { Wire.maxReplyAttachments - composer.attachmentCount },
-            isEnabled: { isEnabled && !composer.selectOnly && !composer.isSending },
+            isEnabled: { isEnabled && !composer.selectOnly && !ask.dshBridge && !composer.isSending },
             preparationChanged: { id, active in composer.setAttachmentPreparation(id, active: active) }
         ) { name, mime, data, isImage in
             try composer.addAttachment(name: name, mime: mime, data: data, isImage: isImage, question: index)

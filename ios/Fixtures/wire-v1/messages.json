@@ -122,6 +122,17 @@
         "todoQueue": true
       }
     }}},
+    {"type": "request.new", "name": "dshBridge", "body": {"rev": 17, "full": true, "request": {
+      "id": "req-dsh", "kind": "ask", "createdAt": 1792900006000,
+      "agent": {"kind": "other", "label": "DeepSeek Harness"}, "project": {"key": "p1", "name": "HumanInLoop"},
+      "source": "DeepSeek Harness", "contentHash": "sha256-dsh",
+      "ask": {
+        "isMarkdown": false,
+        "message": {"text": "Choose the next step.", "files": []},
+        "questions": [{"text": "What next?", "options": [{"text": "Continue", "recommended": true}]}],
+        "selectOnly": false, "single": true, "dshBridge": true
+      }
+    }}},
     {"type": "request.new", "name": "confirm", "body": {"rev": 9, "full": false, "request": {
       "id": "req2", "kind": "confirm", "createdAt": 1792900001000,
       "agent": {"kind": "codex", "label": "Codex"}, "project": {"key": "p2", "name": "Other"},

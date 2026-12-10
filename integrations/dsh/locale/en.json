@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AskHuman",
+    "description": "Answer eligible Harness questions in the AskHuman desktop popup or a configured channel. Grant local access to your Harness profile, then open this component's settings here or in AskHuman Settings to choose which sessions AskHuman handles and whether it asks for confirmation at the end of a turn. Timed questions, plan reviews, and approvals stay in Harness."
+  }
+}

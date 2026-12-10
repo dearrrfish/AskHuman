@@ -37,6 +37,12 @@ describe("childrenOf", () => {
     expect(childrenOf("agents")).toEqual(AGENT_IDS);
   });
 
+  it("maps the Beta DSH deep link to its Agents page", () => {
+    const target = { route: { page: "agents", child: "dsh" }, element: "integration-dsh", action: "" };
+    expect(resolveSettingsTarget("integration#integration-dsh")).toEqual(target);
+    expect(resolveSettingsTarget("agents/dsh#integration-dsh")).toEqual(target);
+  });
+
   it("gives the remote page the phone app, the IM channels and the Agent tasks", () => {
     expect(childrenOf("remote")).toEqual(["ios", "feishu", "telegram", "dingding", "slack", "tasks"]);
   });
@@ -191,7 +197,7 @@ describe("the places the command line accepts", () => {
   });
 
   it("names every Agent's page", () => {
-    expect(sorted(rustList("SETTINGS_AGENT_PAGES"))).toEqual(sorted(AGENT_IDS));
+    expect(sorted(rustList("SETTINGS_AGENT_PAGES"))).toEqual(sorted(childrenOf("agents")));
   });
 
   it("names every sub-page of Remote control", () => {

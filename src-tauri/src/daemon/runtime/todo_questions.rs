@@ -166,6 +166,7 @@ fn card_task(question: &OpenQuestion, lang: Lang) -> TaskRequest {
         Lang::En => ("Todo question", "Todo"),
     };
     TaskRequest {
+        dsh_origin: None,
         caller_cwd: None,
         native_request_id: Some(key(&question.todo_id, &question.item_id)),
         message: MessagePrompt::new(

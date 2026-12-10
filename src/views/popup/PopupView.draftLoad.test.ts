@@ -144,6 +144,28 @@ describe("a card that comes up with an abandoned ask's draft", () => {
     expect(mocks.invoke).not.toHaveBeenCalledWith("cancel_popup", expect.anything());
   });
 
+  it("restores only a supported reply for a single-choice DSH request", async () => {
+    interaction = () => {
+      const init = ask("a");
+      const interaction = init.interaction;
+      if (interaction?.type !== "ask") throw new Error("Expected a question");
+      return { ...init, interaction: { type: "ask", request: { ...interaction.request, single: true, dshBridge: true } } };
+    };
+    claim = async () => draft([
+      answer({ selectedOptions: ["No"], userInput: "from before", images: [png("shot.png")], files: ["/tmp/report.txt"] }),
+    ]);
+    const { wrapper, ctx } = await mountRequest();
+    expect(ctx.inputByQ.value[0]).toBe("from before");
+    expect(ctx.chosenByQ.value[0]).toEqual([]);
+    expect(ctx.imagesByQ.value[0]).toEqual([]);
+    expect(ctx.replyFilesByQ.value[0]).toEqual([]);
+    await wrapper.findAll(".option")[1].trigger("click");
+    expect(ctx.chosenByQ.value[0]).toEqual(["No"]);
+    expect(ctx.inputByQ.value[0]).toBe("");
+    await answerBoxes(wrapper)[0].setValue("a different answer");
+    expect(ctx.chosenByQ.value[0]).toEqual([]);
+  });
+
   it("counts as a draft for the sidebar once it is loaded, like typed content", async () => {
     claim = async () => draft([answer({ userInput: "from before" })]);
     const { markDraft } = await mountRequest();

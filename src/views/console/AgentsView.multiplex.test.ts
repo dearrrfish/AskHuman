@@ -174,6 +174,34 @@ describe("Mac Multiplex P5 Agents Console and Multi-Mac New Task", () => {
     wrappers.splice(0).forEach((w) => w.unmount());
   });
 
+  it("opens DSH Watch by address and keeps it selected across Mac snapshots", async () => {
+    const w = mount(AgentsView, { global: { plugins: [createTestI18n()] } });
+    wrappers.push(w);
+    await flushPromises();
+    mocks.emitV7({ event: "consoleState", hosts: sampleHosts() });
+    mocks.emitTauri("agents-goto", { session: "dsh-watch" });
+    mocks.emitTauri("dsh-profiles-updated", [{
+      bindingId: "profile-1",
+      profileName: "Work",
+      connected: true,
+      routingEnabled: true,
+      sessions: [{ sessionId: "dsh-session", state: "running" }],
+    }]);
+    await flushPromises();
+    expect(w.get(".dsh-watch").text()).toContain("dsh-session");
+    expect(w.get(".dsh-watch-button").attributes("aria-pressed")).toBe("true");
+
+    mocks.emitV7({ event: "consoleState", hosts: sampleHosts() });
+    mocks.emitTauri("dsh-profiles-offline", null);
+    await flushPromises();
+    expect(w.get(".dsh-watch .session-state").text()).toBe("Disconnected");
+
+    mocks.emitTauri("dsh-profiles-updated", []);
+    await flushPromises();
+    expect(w.find(".dsh-watch").exists()).toBe(false);
+    expect(w.get('[data-testid="console-detail-mac"]').text()).toBe("Studio Mac");
+  });
+
   it("renders All Macs view, isolates identical sessionIds, keeps paused Mac active, keeps offline Mac read-only, gates Watch generations, and reports mixed cross-Mac Away", async () => {
     const w = mount(AgentsView, { global: { plugins: [createTestI18n()] } });
     wrappers.push(w);

@@ -27,6 +27,8 @@ vi.mock("../AntigravityDesktopSettings.vue", () => ({
   default: { template: '<div class="antigravity-desktop-settings-stub" />' },
 }));
 vi.mock("../AgentProfilesSection.vue", () => ({ default: { template: '<div class="agent-profiles-section-stub" />' } }));
+vi.mock("../DshHostSettings.vue", () => ({ default: { template: '<div class="dsh-host-settings-stub" />' } }));
+vi.mock("../DshSettingsCard.vue", () => ({ default: { template: '<div id="integration-dsh" />' } }));
 
 function settingsContext(id: AgentId, status: AgentModeStatus, piVersionProbing = false) {
   const agent = AGENTS.find((candidate) => candidate.id === id)!;
@@ -989,6 +991,26 @@ describe("AgentPage", () => {
   });
 
   describe("what only one Agent has", () => {
+    it("keeps DSH question takeover available while the Agent loads and shows its host settings once integrated", async () => {
+      const { wrapper, context } = mountAgent("dsh", modeStatus({ mode: "cli" }), {
+        change: (ctx) => { ctx.integrationLoading.value = true; },
+      });
+      expect(wrapper.get("h1").text()).toBe("DeepSeek Harness");
+      expect(wrapper.find("#integration-dsh").exists()).toBe(true);
+      expect(wrapper.find(".dsh-host-settings-stub").exists()).toBe(false);
+
+      context.integrationLoading.value = false;
+      await nextTick();
+      expect(wrapper.findAll("#integration-dsh")).toHaveLength(1);
+      expect(wrapper.find("#integration-mode-dsh .segmented").exists()).toBe(true);
+      expect(wrapper.find(".dsh-host-settings-stub").exists()).toBe(true);
+
+      context.modes.value.dsh = modeStatus({ mode: "none" });
+      await nextTick();
+      expect(wrapper.find("#integration-dsh").exists()).toBe(true);
+      expect(wrapper.find(".dsh-host-settings-stub").exists()).toBe(false);
+    });
+
     it("shows Cursor's desktop group only inside an active Cursor integration, and its Max card where tasks are supported", () => {
       const active = mountAgent("cursor", modeStatus());
       expect(active.wrapper.find(".cursor-desktop-settings-stub").exists()).toBe(true);

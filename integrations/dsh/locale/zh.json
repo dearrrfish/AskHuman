@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "AskHuman",
+    "description": "在 AskHuman 桌面弹窗或已配置的渠道中回答符合条件的 Harness 提问。为本机 Harness 配置档授予访问权限后，可在此组件设置或 AskHuman 设置中选择接管范围并设置回合结束确认。定时问题、计划审阅和权限审批仍由 Harness 处理。"
+  }
+}

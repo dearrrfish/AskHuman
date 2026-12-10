@@ -992,6 +992,7 @@ pub fn sample_ask(id: &str) -> (Arc<AskRequest>, RequestView) {
         annotatable: false,
         setup_probe: false,
         todo_question: None,
+        dsh_bridge: false,
     };
     let view = RequestView {
         popup_kind: None,
@@ -1040,6 +1041,7 @@ pub fn sample_ask(id: &str) -> (Arc<AskRequest>, RequestView) {
                 .collect(),
             select_only: false,
             single: false,
+            dsh_bridge: false,
             whats_next: false,
             todo_queue: false,
             quick_replies: Vec::new(),

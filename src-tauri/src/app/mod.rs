@@ -3018,8 +3018,13 @@ pub(crate) fn spawn_agents_subscription(
                     });
                     loop {
                         match ipc::read_msg::<_, ServerMsg>(&mut reader).await {
-                            Ok(Some(ServerMsg::AgentsState { agents, away })) => {
+                            Ok(Some(ServerMsg::AgentsState {
+                                agents,
+                                away,
+                                dsh_profiles,
+                            })) => {
                                 let _ = app.emit("agents-updated", agents);
+                                let _ = app.emit("dsh-profiles-updated", dsh_profiles);
                                 // Absent means nothing is set: the console clears its banner.
                                 let _ = app.emit("away-updated", away.unwrap_or_default());
                             }
@@ -3031,6 +3036,7 @@ pub(crate) fn spawn_agents_subscription(
                         }
                     }
                     writer_task.abort();
+                    let _ = app.emit("dsh-profiles-offline", ());
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             };

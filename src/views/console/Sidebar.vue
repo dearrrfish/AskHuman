@@ -27,10 +27,13 @@ const props = defineProps<{
   remoteHosts?: readonly ConsoleHost[];
   /** Whether Mac badges should be shown on groups (true in multi-Mac aggregate view). */
   showHostHeaders?: boolean;
+  dshWatch?: boolean;
+  dshSelected?: boolean;
 }>();
 
 const emit = defineEmits<{
   select: [sessionKey: string];
+  dshWatch: [];
   plus: [projectPath: string, hostId?: string];
   /** 点击项目头待办徽标：打开该项目的待办窗口（待办是项目级的）。 */
   todos: [projectPath: string];
@@ -113,6 +116,14 @@ function forkParentLabel(a: AgentRecord): string {
 
 <template>
   <aside class="sidebar">
+    <button
+      v-if="dshWatch"
+      type="button"
+      class="sess dsh-watch-button"
+      :class="{ selected: dshSelected }"
+      :aria-pressed="dshSelected"
+      @click="emit('dshWatch')"
+    >DeepSeek Harness</button>
     <section
       v-for="g in groups"
       :key="g.key"
@@ -245,6 +256,16 @@ function forkParentLabel(a: AgentRecord): string {
   overflow-y: auto;
   padding: 10px 8px 16px;
   border-right: var(--hairline) solid var(--border);
+}
+.dsh-watch-button {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  font-size: 13px;
+  margin-bottom: 6px;
 }
 .group {
   margin-bottom: 10px;

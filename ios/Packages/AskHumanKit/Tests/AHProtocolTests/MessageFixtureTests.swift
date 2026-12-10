@@ -31,6 +31,16 @@ final class MessageFixtureTests: XCTestCase {
         XCTAssertEqual(seen, Set(MessageRegistry.all.map { $0.type }))
     }
 
+    func testDshMarkerDecodesFromNewRequestAndDefaultsToFalse() throws {
+        let samples = try XCTUnwrap(Fixtures.json("messages.json")["samples"] as? [[String: Any]])
+        for (name, expected) in [("dshBridge", true), ("ask", false)] {
+            let sample = try XCTUnwrap(samples.first { $0["type"] as? String == "request.new" && $0["name"] as? String == name })
+            let data = try JSONSerialization.data(withJSONObject: try XCTUnwrap(sample["body"]))
+            let request = try AHJSON.decoder.decode(RequestNew.self, from: data)
+            XCTAssertEqual(try XCTUnwrap(request.request.ask).dshBridge, expected, name)
+        }
+    }
+
     /// `traffic.usage` is not in the registry the test above walks, so its samples are their own list: each decodes into the
     /// typed model and encodes back to the same JSON value, with `want` omitted when false.
     func testTrafficUsageSamplesRoundTrip() throws {

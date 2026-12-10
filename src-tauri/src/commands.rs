@@ -5464,6 +5464,64 @@ fn agent_mode_status_sync(agent: &str) -> Result<AgentModeStatus, String> {
 }
 
 #[tauri::command]
+pub(crate) async fn dsh_settings_status(
+    profile_dir: Option<String>,
+) -> Result<crate::dsh_bridge::settings::Snapshot, String> {
+    crate::dsh_bridge::settings::status(profile_dir).await
+}
+
+#[tauri::command]
+pub(crate) async fn dsh_settings_export_bundle(
+    window: tauri::WebviewWindow,
+) -> Result<String, String> {
+    if window.label() != "settings" {
+        return Err(crate::dsh_bridge::takeover::Error::NotAuthorized
+            .as_str()
+            .into());
+    }
+    tokio::task::spawn_blocking(|| {
+        let path = crate::dsh_bridge::bundle::export().map_err(|error| format!("{error:#}"))?;
+        path.into_os_string()
+            .into_string()
+            .map_err(|_| "The bundle path is not valid UTF-8".into())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Granting or revoking a DSH profile is a permission change, so only the settings window may ask.
+#[tauri::command]
+pub(crate) async fn dsh_settings_set_authorized(
+    window: tauri::WebviewWindow,
+    profile_dir: String,
+    authorized: bool,
+) -> Result<crate::dsh_bridge::settings::Profile, String> {
+    if window.label() != "settings" {
+        return Err(crate::dsh_bridge::takeover::Error::NotAuthorized
+            .as_str()
+            .into());
+    }
+    crate::dsh_bridge::settings::set_authorized(profile_dir, authorized).await
+}
+
+#[tauri::command]
+pub(crate) async fn dsh_settings_takeover(
+    window: tauri::WebviewWindow,
+    profile_dir: String,
+    change: Option<serde_json::Value>,
+    catalog: Option<serde_json::Value>,
+) -> Result<crate::dsh_bridge::takeover::Snapshot, String> {
+    if window.label() != "settings" {
+        return Err(crate::dsh_bridge::takeover::Error::NotAuthorized
+            .as_str()
+            .into());
+    }
+    crate::dsh_bridge::settings::takeover(profile_dir, change, catalog)
+        .await
+        .map_err(|error| error.as_str().to_owned())
+}
+
+#[tauri::command]
 pub async fn agent_profile_add(
     app: tauri::AppHandle,
     agent: String,

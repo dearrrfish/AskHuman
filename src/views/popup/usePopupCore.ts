@@ -1032,7 +1032,8 @@ export function usePopupCore(scope?: PopupScope) {
   const inputRef = computed<HTMLTextAreaElement | null>(
     () => inputRefs.value[actionQuestionIndex.value] ?? null
   );
-  const replyAttachmentsDisabled = computed(() => selectOnly.value || noteReplyDisabled.value || wakeAsked.value);
+  const dshBridge = computed(() => request.value?.dshBridge === true);
+  const replyAttachmentsDisabled = computed(() => selectOnly.value || dshBridge.value || noteReplyDisabled.value || wakeAsked.value);
   // 单选：选项渲染为 radio，每题恰好一个（D11）。
   const single = computed(() => request.value?.single ?? false);
   // whats-next 提问（spec todo-whats-next D2/D7）：待办已是问题选项本体，折叠区不重复渲染 chip。
@@ -1067,7 +1068,7 @@ export function usePopupCore(scope?: PopupScope) {
   const todoChosenIds = ref<string[]>([]);
   const todoChosenSnapshots = ref<Record<string, TodoEntry>>({});
   // 点选作答在严格选择（禁自由文本）之外都启用；选中文本恒并入**最后一题**的回答。
-  const todoChipsEnabled = computed(() => !isNote.value && !selectOnly.value);
+  const todoChipsEnabled = computed(() => !isNote.value && !selectOnly.value && !dshBridge.value);
   // 跟在最后一个问题后面：折叠的「待办 N」区，项目没有待办时是一个「＋ 添加待办」入口（docs/specs/todo-list-actions.md D7）。
   // 实时队列选项（whats-next / Stop）不显示（待办已是选项本体）；无项目 key（未知 workspace）时无法归属，隐藏；
   // sequential 多题模式只在最后一题的面板显示；开发验证请求（非测试 profile）没有。
@@ -1076,6 +1077,7 @@ export function usePopupCore(scope?: PopupScope) {
       todosLoaded.value &&
       !!projectPath.value &&
       !!request.value &&
+      !dshBridge.value &&
       !liveTodoOptions.value &&
       (!request.value.message.development || !!request.value.message.development.testProfile) &&
       (verticalMode.value || current.value === total.value - 1)
@@ -1592,7 +1594,10 @@ export function usePopupCore(scope?: PopupScope) {
     // 单选：选中即替换为唯一项；再次点击当前选中项则清空（保留"可不选"，除非严格模式）。
     if (single.value) {
       if (i >= 0) arr.splice(0, arr.length);
-      else arr.splice(0, arr.length, option);
+      else {
+        arr.splice(0, arr.length, option);
+        if (dshBridge.value) inputByQ.value[qIndex] = "";
+      }
       syncCollapsedLiveTodos();
       return;
     }
@@ -1808,6 +1813,11 @@ export function usePopupCore(scope?: PopupScope) {
     inputByQ,
     inputRef,
     autoGrow,
+    onText: (question) => {
+      if (dshBridge.value && single.value && inputByQ.value[question]?.trim()) {
+        chosenByQ.value[question]?.splice(0);
+      }
+    },
   });
 
   // Toolbar actions are explicit question switches. Focus the owning textarea first so their
@@ -1844,6 +1854,9 @@ export function usePopupCore(scope?: PopupScope) {
     nextTick(() => autoGrow(i));
   }
   function onComposerInput(i: number, event: Event) {
+    if (dshBridge.value && single.value && (event.target as HTMLTextAreaElement).value.trim()) {
+      chosenByQ.value[i]?.splice(0);
+    }
     // Avoid re-running full composerGeometry layout on every keystroke when already active inline.
     if (
       composerOwnerQ.value !== i ||
@@ -2850,6 +2863,8 @@ export function usePopupCore(scope?: PopupScope) {
   // What an abandoned ask of the same session and question left (docs/specs/popup-draft-on-cancel.md D6/D7); it fills
   // only what is still empty, so it never takes anything the user has typed since the card came up.
   const draftLoad = useDraftLoad({
+    dshBridge,
+    single,
     questions,
     chosenByQ,
     inputByQ,
@@ -3879,6 +3894,7 @@ export function usePopupCore(scope?: PopupScope) {
     isMulti,
     verticalMode,
     selectOnly,
+    dshBridge,
     single,
     current,
     actionQuestionIndex,

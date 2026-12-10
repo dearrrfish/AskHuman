@@ -18,7 +18,9 @@ import { useSettingsContext } from "../context";
 import CursorDesktopSettings from "../CursorDesktopSettings.vue";
 import CursorMaxCard from "../CursorMaxCard.vue";
 import DshHostSettings from "../DshHostSettings.vue";
+import DshSettingsCard from "../DshSettingsCard.vue";
 import ManualPromptGroup from "../ManualPromptGroup.vue";
+import { agentModeTarget } from "../nav";
 import PermissionRulesCard from "../PermissionRulesCard.vue";
 import SAdvanced from "../shell/SAdvanced.vue";
 import SCallout from "../shell/SCallout.vue";
@@ -257,6 +259,8 @@ const piVersionMessage = computed(() =>
     </template>
   </SCallout>
 
+  <DshSettingsCard v-if="meta.id === 'dsh'" />
+
   <SGroup v-if="integrationLoading">
     <div class="settings-section-loading">
       <span class="permission-state-spinner" aria-hidden="true"></span>
@@ -265,7 +269,7 @@ const piVersionMessage = computed(() =>
   </SGroup>
 
   <template v-else>
-    <SGroup :id="`integration-${meta.id}`" :title="t('settings.ui.agent.integration')">
+    <SGroup :id="agentModeTarget(meta.id)" :title="t('settings.ui.agent.integration')">
       <SRow :title="t('settings.ui.agent.mode')">
         <button v-if="readError" type="button" class="btn" @click="refreshMode(meta.id)">
           {{ t("settings.integration.retryStatus") }}

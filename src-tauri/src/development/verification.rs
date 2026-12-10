@@ -451,16 +451,22 @@ pub fn clear_native_context(command: &mut Command) {
     }
 }
 
-/// Checks a question against the rules of Dev verification. A project Dev instance takes bare
-/// questions from nobody but the daemon itself: `from_the_daemon` says whether the question is a card
-/// the daemon keeps for its own reasons (a todo's question, a note, a report). It is asked only where
-/// the answer matters, so other instances never look it up.
+fn dev_question_needs_test_profile(dsh_bridge: bool, requires: bool) -> bool {
+    !dsh_bridge && requires
+}
+
+/// The daemon checks its own cards lazily, only in a project Dev instance. DSH bridge tasks
+/// already carry a profile binding and authorization from admission on their connection.
 pub fn validate_task(
     task: &mut crate::ipc::TaskRequest,
     from_the_daemon: impl FnOnce() -> bool,
 ) -> Result<(), String> {
     let Some(info) = task.message.development.as_ref() else {
-        if super::session::requires_test_profile() && !from_the_daemon() {
+        if dev_question_needs_test_profile(
+            task.dsh_origin.is_some(),
+            super::session::requires_test_profile(),
+        ) && !from_the_daemon()
+        {
             return Err("Dev questions require dev ask or an isolated test profile".into());
         }
         return Ok(());
@@ -862,6 +868,13 @@ pub async fn wait_for_executor_exit(info: &VerificationInfo) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dsh_bridge_questions_bypass_the_dev_test_profile_gate() {
+        assert!(!super::dev_question_needs_test_profile(true, true));
+        assert!(super::dev_question_needs_test_profile(false, true));
+        assert!(!super::dev_question_needs_test_profile(false, false));
+    }
+
     use super::*;
 
     #[test]

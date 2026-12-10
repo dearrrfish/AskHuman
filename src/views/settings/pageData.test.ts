@@ -16,6 +16,7 @@ describe("pageLoads", () => {
     expect(pageLoads(place("agents"))).toEqual(expected);
     // An Agent's own page needs the same: the hub and the pages share one status.
     expect(pageLoads(place("agents", "claude"))).toEqual(expected);
+    expect(pageLoads(place("agents", "dsh"))).toEqual(expected);
   });
 
   it("loads five-Agent readiness only on the Agent tasks page", () => {
