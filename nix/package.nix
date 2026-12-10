@@ -108,6 +108,8 @@ rustPlatform.buildRustPackage {
       --replace-fail '#!/usr/bin/env python3' '#!${pkgs.python3}/bin/python3'
     substituteInPlace src-tauri/src/daemon/runtime/inbox.rs src-tauri/src/daemon/runtime/inbox/tests.rs \
       --replace-fail '/bin/sleep' '${pkgs.coreutils}/bin/sleep'
+    substituteInPlace src-tauri/src/cursor_bg.rs \
+      --replace-fail 'Command::new("/bin/ps")' 'Command::new("${pkgs.procps}/bin/ps")'
   '';
 
   preBuild = ''
