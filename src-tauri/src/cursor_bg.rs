@@ -3562,7 +3562,7 @@ mod tests {
         let marker = TempDir::new().unwrap();
         let sentinel = marker.path().join("must_not_exist");
         let spec = StartExecSpec::DirectArgv(vec![
-            "/bin/echo".to_string(),
+            "echo".to_string(),
             format!("literal; touch {}", sentinel.display()),
         ]);
         let out = build_exec_command(&spec).unwrap().output().unwrap();
@@ -3676,7 +3676,7 @@ mod tests {
         let explicit_value = "/tmp/askhuman-bg-explicit-value";
         let direct = build_exec_command(&StartExecSpec::DirectArgv(vec![
             format!("ASKHUMAN_BG_SAMPLE_OVERRIDE={explicit_value}"),
-            "/usr/bin/env".to_string(),
+            "env".to_string(),
         ]))
         .unwrap();
         let direct_envs = inspect(&direct);
@@ -3763,7 +3763,7 @@ mod tests {
             work_cwd.path().to_string_lossy().into_owned(),
             String::new(),
             "--shell".to_string(),
-            "/usr/bin/env".to_string(),
+            "env".to_string(),
         ]);
         assert_eq!(rc, 0);
         let shell_exit: JobExit = read_json(&shell_job_dir.join(EXIT_FILE)).unwrap();
@@ -3792,7 +3792,7 @@ mod tests {
             String::new(),
             "--argv".to_string(),
             format!("ASKHUMAN_BG_SAMPLE_OVERRIDE={}", override_value.display()),
-            "/usr/bin/env".to_string(),
+            "env".to_string(),
         ]);
         assert_eq!(rc, 0);
         let argv_exit: JobExit = read_json(&argv_job_dir.join(EXIT_FILE)).unwrap();
