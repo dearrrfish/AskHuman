@@ -1112,8 +1112,10 @@ mod tests {
                 .env("HOME", temp.path())
                 .env("XDG_CONFIG_HOME", &xdg_dir)
                 .env(MANAGED_AUTOSTART_ENV, "1")
+                // The child is the formal instance under a throwaway HOME, so it has no pinned
+                // target: an instance target would be a shared-writes context and skip the
+                // managed autostart this test is about.
                 .env_remove(crate::development::routing::TARGET_ENV)
-                .env_remove(crate::dev_instance::ASKHUMAN_HOME_ENV)
                 .env_remove(crate::development::session::PROFILE_ENV)
                 .output()
                 .unwrap();

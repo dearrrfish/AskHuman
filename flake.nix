@@ -170,7 +170,9 @@
           package = askhuman;
           frontend = pkgs.stdenv.mkDerivation {
             pname = "askhuman-frontend-tests";
-            inherit (askhuman) version src pnpmDeps;
+            inherit (askhuman) version pnpmDeps;
+            # Repository checks also verify paths in the message-element register.
+            src = self;
             nativeBuildInputs = with pkgs; [
               nodejs_24
               askhuman.pnpm
