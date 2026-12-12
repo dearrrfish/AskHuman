@@ -170,7 +170,7 @@
           package = askhuman;
           frontend = pkgs.stdenv.mkDerivation {
             pname = "askhuman-frontend-tests";
-            inherit (askhuman) version pnpmDeps;
+            inherit (askhuman) version pnpmDeps cargoDeps cargoRoot;
             # Repository checks also verify paths in the message-element register.
             src = self;
             nativeBuildInputs = with pkgs; [
@@ -179,9 +179,15 @@
               pnpmConfigHook
               git
               python3
+              cargo
+              rustfmt
               rustc
+              rustPlatform.cargoSetupHook
             ];
             postPatch = ''
+              # Index the unpacked snapshot before pnpm adds generated files.
+              git init --quiet
+              git add --force -- .
               substituteInPlace scripts/build-frontend-if-needed.node-test.mjs scripts/dev-project.node-test.mjs \
                 --replace-fail '#!/usr/bin/env node' '#!${pkgs.nodejs_24}/bin/node'
             '';
