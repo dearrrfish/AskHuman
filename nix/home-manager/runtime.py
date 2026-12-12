@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shlex
 import stat
@@ -17,6 +18,12 @@ import tempfile
 import reconcile as ordinary
 
 Error = ordinary.ReconcileError
+
+
+class SystemHomeError(Error):
+    """The declared activation home cannot be managed by the System CLI."""
+
+
 AUTOSTART_DESKTOPS = (
     "askhuman-guihost.desktop",
     "askhuman-daemon.desktop",
@@ -191,23 +198,31 @@ def validate(manifest):
     return secrets, integrations
 
 
+def require_system_home(home):
+    try:
+        account_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        raise SystemHomeError("Cannot resolve the AskHuman System account home") from None
+    if not account_home.is_absolute() or account_home.resolve() != home.resolve():
+        raise SystemHomeError("Home Manager home must match the AskHuman System account home")
+
+
 def run_cli(executable, arguments, home):
     env = dict(os.environ)
     for key in list(env):
         if key.startswith("ANTIGRAVITY_") or key.startswith("CODEX_"):
             env.pop(key, None)
-    # AskHuman v0.17.2+ resolves System paths from the OS account record unless
-    # ASKHUMAN_HOME is set, which also routes integration_home() via HOME.
     env.update(
         HOME=str(home),
-        ASKHUMAN_HOME=str(home / ".askhuman"),
         CODEX_HOME=str(home / ".codex"),
         XDG_CONFIG_HOME=str(home / ".config"),
         ASKHUMAN_PUBLIC_EXECUTABLE=executable,
     )
     try:
         subprocess.run(
-            [executable, *arguments],
+            [executable, "--instance", "system", *arguments],
+            # A Dev workspace's formal entry must not replace the selected package.
+            cwd="/",
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -611,6 +626,8 @@ def activate(manifest, home, state, dry_run=False):
     if dry_run:
         return
     home, state = ordinary.safe_path(home), ordinary.safe_path(state)
+    if secrets or integrations or (state / "secret-pending.json").exists():
+        require_system_home(home)
     if manifest["enabled"]:
         cleanup_autostart(home)
     pending = any(
@@ -700,6 +717,8 @@ def main():
     try:
         manifest, _ = ordinary._read(args.manifest)
         activate(manifest, args.home, args.state_dir, args.dry_run)
+    except SystemHomeError as error:
+        parser.exit(1, f"AskHuman activation failed. {error}.\n")
     except (Error, OSError, ValueError, TypeError, KeyError):
         parser.exit(
             1,

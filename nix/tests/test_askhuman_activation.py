@@ -1,12 +1,16 @@
 """Execute generated activation and the packaged CLI only in disposable fixtures."""
 
+from contextlib import contextmanager
 import importlib.util
 import json
 import os
 from pathlib import Path
+import pwd
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,7 +36,6 @@ def isolated_env(home):
     # No desktop or live credential-service connection is inherited.
     return {
         "HOME": str(home),
-        "ASKHUMAN_HOME": str(home / ".askhuman"),
         "XDG_CONFIG_HOME": str(home / ".config"),
         "XDG_STATE_HOME": str(home / ".local/state"),
         "XDG_CACHE_HOME": str(home / ".cache"),
@@ -41,6 +44,42 @@ def isolated_env(home):
         "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent-askhuman-test-bus",
         "PATH": os.environ.get("PATH", "/no-path"),
     }
+
+
+def fixture_command(command, home):
+    executable, *args = command
+    return [
+        executable,
+        "--development-capabilities",
+        "--internal-system-fixture-v2",
+        str(home),
+        "--",
+        *args,
+    ]
+
+
+@contextmanager
+def system_fixture(runtime, home):
+    # The Nix builder's account home belongs to the sandbox itself. Exercise the
+    # real System commands through the guarded AskHuman fixture entry instead.
+    run = subprocess.run
+
+    def run_in_fixture(command, **kwargs):
+        result = run(
+            fixture_command(command, home), **(kwargs | {"stderr": subprocess.PIPE})
+        )
+        if b"ASKHUMAN_SYSTEM_FIXTURE_V2_ACTIVE " not in result.stderr:
+            raise AssertionError("AskHuman did not acknowledge System fixture v2")
+        return result
+
+    with (
+        patch.dict(os.environ, isolated_env(home), clear=True),
+        patch.object(
+            runtime.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(home))
+        ),
+        patch.object(runtime.subprocess, "run", side_effect=run_in_fixture),
+    ):
+        yield
 
 
 @unittest.skipUnless(
@@ -102,6 +141,24 @@ class PackagedCLI(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertFalse((home / ".askhuman").exists())
 
+    def test_formal_target_uses_os_account_home(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            result = subprocess.run(
+                [EXECUTABLE, "--instance", "system", "dev", "target"],
+                cwd="/",
+                env=isolated_env(home),
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            target = json.loads(result.stdout)
+            self.assertEqual(target["kind"], "system")
+            self.assertEqual(
+                Path(target["home"]), Path(pwd.getpwuid(os.getuid()).pw_dir) / ".askhuman"
+            )
+            self.assertFalse(target["noKeychain"])
+            self.assertFalse((home / ".askhuman").exists())
+
     def test_real_secret_provisioning_and_restore(self):
         runtime = load_runtime()
         with tempfile.TemporaryDirectory() as directory:
@@ -126,9 +183,7 @@ class PackagedCLI(unittest.TestCase):
                 "integrations": {},
                 "executable": EXECUTABLE,
             }
-            from unittest.mock import patch
-
-            with patch.dict(os.environ, isolated_env(home), clear=True):
+            with system_fixture(runtime, home):
                 runtime.run(manifest, home, home / "state")
                 result = json.loads(config.read_text())
                 self.assertEqual(result["futureField"], original["futureField"])
@@ -171,8 +226,6 @@ class PackagedCLI(unittest.TestCase):
             "pi": ("cli",),
             "antigravity": ("cli", "mcp"),
         }
-        from unittest.mock import patch
-
         for agent, choices in modes.items():
             with self.subTest(agent=agent), tempfile.TemporaryDirectory() as directory:
                 home = Path(directory)
@@ -195,7 +248,7 @@ class PackagedCLI(unittest.TestCase):
                         "integrations": {agent: entry},
                         "executable": EXECUTABLE,
                     }
-                    with patch.dict(os.environ, env, clear=True):
+                    with system_fixture(runtime, home):
                         runtime.run(manifest, home, state)
                         runtime.run(manifest, home, state)
                     # No generated private ELF launcher survives in native artifacts.
@@ -213,11 +266,16 @@ class PackagedCLI(unittest.TestCase):
                     )
                 # Explicit upstream cleanup, in the same disposable home.
                 cleanup = subprocess.run(
-                    [EXECUTABLE, "agents", "mode", agent, "none"],
+                    fixture_command(
+                        [EXECUTABLE, "--instance", "system", "agents", "mode", agent, "none"],
+                        home,
+                    ),
+                    cwd="/",
                     env=env,
                     capture_output=True,
                 )
                 self.assertEqual(cleanup.returncode, 0, cleanup.stderr.decode())
+                self.assertIn(b"ASKHUMAN_SYSTEM_FIXTURE_V2_ACTIVE ", cleanup.stderr)
 
 
 if __name__ == "__main__":
