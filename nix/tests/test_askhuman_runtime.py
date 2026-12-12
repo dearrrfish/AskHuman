@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -25,6 +26,11 @@ class RuntimeTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.home = Path(self.directory.name) / "home"
         self.home.mkdir()
+        account = patch.object(
+            runtime.pwd, "getpwuid", return_value=SimpleNamespace(pw_dir=str(self.home))
+        )
+        self.account = account.start()
+        self.addCleanup(account.stop)
         self.state = self.home / "state"
         self.manifest = {
             "enabled": True,
@@ -154,17 +160,49 @@ class RuntimeTests(unittest.TestCase):
         with self.assertRaises(runtime.Error):
             runtime.source_path(str(source))
 
-    def test_cli_home_explicit_and_override_removed_stderr_sanitized(self):
+    def test_cli_selects_system_with_explicit_home_and_sanitized_stderr(self):
         with (
-            patch.dict(os.environ, {"ASKHUMAN_HOME": "/wrong", "HOME": "/wrong"}),
+            patch.dict(os.environ, {"HOME": "/wrong", "CODEX_HOME": "/wrong"}, clear=True),
             patch.object(runtime.subprocess, "run") as cli,
         ):
             runtime.run_cli("/bin/AskHuman", ["config", "--help"], self.home)
+        self.assertEqual(
+            cli.call_args.args[0],
+            ["/bin/AskHuman", "--instance", "system", "config", "--help"],
+        )
         kwargs = cli.call_args.kwargs
-        self.assertEqual(kwargs["env"]["ASKHUMAN_HOME"], str(self.home / ".askhuman"))
-        self.assertEqual(kwargs["env"]["HOME"], str(self.home))
-        self.assertEqual(kwargs["env"]["ASKHUMAN_PUBLIC_EXECUTABLE"], "/bin/AskHuman")
+        self.assertEqual(kwargs["cwd"], "/")
+        self.assertEqual(
+            kwargs["env"],
+            {
+                "HOME": str(self.home),
+                "CODEX_HOME": str(self.home / ".codex"),
+                "XDG_CONFIG_HOME": str(self.home / ".config"),
+                "ASKHUMAN_PUBLIC_EXECUTABLE": "/bin/AskHuman",
+            },
+        )
         self.assertEqual(kwargs["stderr"], runtime.subprocess.DEVNULL)
+
+    def test_native_activation_with_another_account_home_refuses_before_writes(self):
+        self.account.return_value.pw_dir = str(self.home.parent / "other-account")
+        self.manifest["settings"] = {"general": {"theme": "dark"}}
+        self.manifest["integrations"] = {"codex": {"mode": "mcp"}}
+        with patch.object(runtime, "run_cli") as cli:
+            with self.assertRaisesRegex(runtime.Error, "must match"):
+                runtime.run(self.manifest, self.home, self.state)
+            cli.assert_not_called()
+        self.assertEqual(list(self.home.iterdir()), [])
+
+    def test_secret_recovery_with_another_account_home_retains_pending_evidence(self):
+        self.account.return_value.pw_dir = str(self.home.parent / "other-account")
+        self.state.mkdir()
+        pending = self.state / "secret-pending.json"
+        pending.write_text("{}")
+        with patch.object(runtime, "run_cli") as cli:
+            with self.assertRaisesRegex(runtime.Error, "must match"):
+                runtime.run({"enabled": False}, self.home, self.state)
+            cli.assert_not_called()
+        self.assertEqual(list(self.state.iterdir()), [pending])
 
     def test_secret_cli_rewrite_and_crash_recovers_original_structure(self):
         original = {
