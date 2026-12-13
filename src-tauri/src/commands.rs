@@ -342,6 +342,20 @@ pub async fn popup_open_terminal(
     .await
     .map_err(|e| e.to_string())?
 }
+#[tauri::command]
+pub fn popup_inbox_rows(
+    window: tauri::WebviewWindow,
+    rows: Vec<Vec<String>>,
+) -> Result<(), String> {
+    if window.label() != "popup" {
+        return Err("inbox rows are only available to the popup".into());
+    }
+    window
+        .try_state::<crate::app::popup_inbox::Inbox>()
+        .ok_or("popup inbox is unavailable")?
+        .send(crate::ipc::ClientMsg::PopupRows { rows })
+}
+
 /// `page`: the other requests the popup shows on the same page as `request_id` (a session's notes);
 /// they are as active as it is until another request is activated.
 #[tauri::command]
@@ -485,17 +499,22 @@ pub async fn popup_app_active(app: AppHandle) -> Result<bool, String> {
     crate::app::popup_activation::start(&app, &window).await
 }
 #[tauri::command]
+pub async fn open_inbox() -> Result<(), String> {
+    crate::client::open_inbox().await
+}
+
+#[tauri::command]
 pub async fn popup_inbox_idle(app: AppHandle) -> Result<(), String> {
     let inbox = app
         .try_state::<crate::app::popup_inbox::Inbox>()
         .ok_or("popup inbox is unavailable")?;
-    if !inbox.begin_idle(&app) {
+    if inbox.end_round(&app) || !inbox.begin_idle(&app) {
         return Ok(());
     }
     if let Some(window) = app.get_webview_window("popup") {
         crate::app::popup_inbox_geometry::reset(&window.as_ref().window()).await?;
     }
-    inbox.idle(&app);
+    inbox.announce_idle();
     Ok(())
 }
 
@@ -594,7 +613,10 @@ pub async fn popup_inbox_reload_commit(
         .get_webview_window("popup")
         .and_then(|w| crate::app::popup_inbox_geometry::capture_reload_geometry(&w));
     let ok = match snapshot {
-        Some(snapshot) => {
+        Some(mut snapshot) => {
+            if let Some(view) = snapshot.view.workspace.as_mut() {
+                crate::app::inbox_window::capture(&app, view);
+            }
             let id = handoff_id.clone();
             let lang = crate::i18n::Lang::current();
             match tauri::async_runtime::spawn_blocking(move || {
@@ -3619,6 +3641,21 @@ pub fn open_history(
     state: State<AppState>,
     request_id: Option<String>,
 ) -> Result<(), String> {
+    if request_id.is_none()
+        && app
+            .try_state::<crate::app::popup_inbox::Inbox>()
+            .is_some_and(|i| i.persistent())
+    {
+        route_open_window(
+            app,
+            crate::gui_host::WindowKind::History,
+            true,
+            None,
+            None,
+            None,
+        );
+        return Ok(());
+    }
     let (project, target) = if let Some(inbox) = app.try_state::<crate::app::popup_inbox::Inbox>() {
         let show = inbox.request(
             request_id
@@ -4148,6 +4185,10 @@ pub async fn save_settings(
         // Session title settings have their own save, which also refreshes the Agents'
         // instructions; a settings window opened before that must not write its copy back.
         config.session_title = previous.session_title;
+        if config.experimental.persistent_inbox != previous.experimental.persistent_inbox {
+            crate::integrations::inbox_launcher::sync(config.experimental.persistent_inbox)
+                .map_err(|e| e.to_string())?;
+        }
         config.save().map_err(|e| e.to_string())?;
         let edited_width = ((previous.channels.popup.width - config.channels.popup.width).abs()
             > f64::EPSILON)

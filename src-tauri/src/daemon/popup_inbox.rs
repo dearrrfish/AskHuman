@@ -114,11 +114,15 @@ pub struct Host<T> {
     phase: Phase,
     desktop_protocol: u32,
     legacy_forms: Option<HashSet<String>>,
+    /// Presentation only. Entries in the ledger still have independent lifetimes.
+    pub(super) folded_rows: Vec<Vec<String>>,
     generation: u64,
     requests: BTreeMap<String, Assignment<T>>,
     failures: VecDeque<Instant>,
     recovered: bool,
     focus: Option<String>,
+    /// The user has an open workspace even when there are no outstanding requests.
+    pub workspace_open: bool,
     recovery_pid: Option<u32>,
     recovery_birth: Option<String>,
     /// The host of the current lease was restored from the previous image across a live update
@@ -142,11 +146,13 @@ impl<T> Default for Host<T> {
             phase: Phase::Absent,
             desktop_protocol: 0,
             legacy_forms: None,
+            folded_rows: Vec::new(),
             generation: 0,
             requests: BTreeMap::new(),
             failures: VecDeque::new(),
             recovered: false,
             focus: None,
+            workspace_open: false,
             recovery_pid: None,
             recovery_birth: None,
             adopted: false,
@@ -500,8 +506,10 @@ impl<T: Clone> Host<T> {
         // Queue authentication before publishing the sender. Concurrent assignments must never
         // put Show ahead of the handshake expected by the host's bootstrap reader.
         self.desktop_protocol = protocol;
+        self.folded_rows.clear();
         let _ = tx.send(ServerMsg::PopupHostAccepted {
             protocol_version: protocol,
+            accepts_popup_rows: true,
             generation,
             recovered: self.recovered,
         });
@@ -567,7 +575,7 @@ impl<T: Clone> Host<T> {
     pub fn take_focus(&mut self) -> Option<String> {
         self.focus
             .take()
-            .filter(|id| self.requests.contains_key(id))
+            .filter(|id| id.is_empty() || self.requests.contains_key(id))
     }
     pub fn remove(&mut self, id: &str) {
         self.requests.remove(id);
@@ -612,6 +620,7 @@ impl<T: Clone> Host<T> {
                 let _ = waiter.send(outcome.clone());
             }
         }
+        self.workspace_open = false;
         if self.requests.is_empty() && !prewarm {
             return Recovery::Idle;
         }
@@ -807,6 +816,16 @@ mod tests {
             ServerMsg::PopupHostShutdown
         ));
     }
+    #[test]
+    fn workspace_focus_survives_a_cold_start_but_a_gone_row_is_never_retargeted() {
+        let mut host = Host::<()>::default();
+        host.request_focus("");
+        assert_eq!(host.take_focus().as_deref(), Some(""));
+        assert!(host.requests().is_empty());
+        host.request_focus("gone");
+        assert!(host.take_focus().is_none());
+    }
+
     #[test]
     fn idle_close_does_not_drop_an_arriving_request() {
         let mut host = Host::default();
