@@ -1388,10 +1388,10 @@ fn resolve_handoff_shell_invocation(cmd: &str) -> Result<(String, Vec<String>)> 
         if !is_executable(&shell) {
             return Err(anyhow!("/bin/sh is not executable"));
         }
-        return Ok((
+        Ok((
             shell.to_string_lossy().into_owned(),
             vec!["-c".into(), cmd.to_string()],
-        ));
+        ))
     }
     #[cfg(windows)]
     {
@@ -1414,7 +1414,7 @@ fn resolve_handoff_shell_invocation(cmd: &str) -> Result<(String, Vec<String>)> 
                 cmd.to_string(),
             ]
         };
-        return Ok((canonical.to_string_lossy().into_owned(), args));
+        Ok((canonical.to_string_lossy().into_owned(), args))
     }
     #[cfg(not(any(unix, windows)))]
     {
