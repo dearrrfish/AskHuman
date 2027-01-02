@@ -4,8 +4,8 @@ AskHuman provides a Nix flake for running, installing, developing, and wrapping 
 
 **Verified platforms:**
 
-- `x86_64-linux`
-- `aarch64-darwin`
+- Desktop (`askhuman`, `devShells.default`, `homeManagerModules.default`): `x86_64-linux`, `aarch64-darwin`
+- Push relay (`askhuman-relay`, `nixosModules.askhuman-relay`): `x86_64-linux`, `aarch64-linux`, `aarch64-darwin`
 
 ## Quick Start
 
@@ -32,7 +32,7 @@ App icons under `src-tauri/icons/` are stored in Git LFS, and the Nix build (`pa
 
 ## Overlay (`overlays.default`)
 
-The flake exposes `overlays.default`, which adds `pkgs.askhuman`.
+The flake exposes `overlays.default`, which adds `pkgs.askhuman` and `pkgs.askhuman-relay`.
 
 Add AskHuman as a flake input and apply the overlay in your NixOS or nix-darwin configuration:
 
@@ -163,6 +163,78 @@ The flake exports `homeManagerModules.default` (aliased to `homeManagerModules.a
 
 > **Note on wrapper propagation:** When you run `AskHuman setup` or enable AskHuman's own login item, AskHuman records the resolved binary path (`.AskHuman-wrapped` on Linux). Those direct invocations bypass the outer Home Manager wrapper, so reference `"${config.programs.askhuman.finalPackage}/bin/AskHuman"` explicitly in custom MCP/agent configs when you rely on `extraEnv` or `waylandWorkaround`.
 
+## Push Relay Server (`askhuman-relay` & NixOS Module)
+
+The flake packages the zero-dependency Node.js push relay (`relay/`) as `packages.<system>.askhuman-relay` on `x86_64-linux`, `aarch64-linux`, and `aarch64-darwin` (and exposes `pkgs.askhuman-relay` via `overlays.default`). Unlike the desktop package, `askhuman-relay` does not depend on Git LFS assets.
+
+### Build or Run Directly
+
+```bash
+nix build '.#askhuman-relay'
+HOST=127.0.0.1 PORT=9000 nix run 'git+https://github.com/Naituw/AskHuman.git#askhuman-relay'
+```
+
+`HOST` defaults to `0.0.0.0` (matching Tencent SCF's expectation) and `PORT` defaults to `9000`. Setting `PORT=0` binds to an ephemeral port and logs the resolved `host:port` to `stderr`.
+
+### NixOS Module (`nixosModules.default`)
+
+The flake exports `nixosModules.default` (aliased to `nixosModules.askhuman-relay`), which defines a hardened systemd service under `services.askhuman-relay`.
+
+```nix
+{
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    askhuman = {
+      url = "git+https://github.com/Naituw/AskHuman.git";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
+
+  outputs = { nixpkgs, askhuman, ... }: {
+    nixosConfigurations.relay-host = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux"; # or aarch64-linux
+      modules = [
+        askhuman.nixosModules.askhuman-relay
+        {
+          services.askhuman-relay = {
+            enable = true;
+            listenAddress = "127.0.0.1";
+            port = 9000;
+            # 0 for a single reverse proxy (Nginx/Caddy) that appends the client IP
+            # to X-Forwarded-For; 1 behind two proxies (e.g. CDN + reverse proxy).
+            trustedProxyHops = 0;
+
+            # Load secrets (RELAY_HANDLE_KEY, APNS_KEY_P8, FCM_PRIVATE_KEY) at runtime
+            # via systemd EnvironmentFile (compatible with sops-nix / agenix).
+            environmentFiles = [ "/run/secrets/askhuman-relay.env" ];
+
+            # Non-secret configuration only; values here enter /nix/store.
+            extraEnv = {
+              APNS_TOPIC = "com.example.askhuman";
+            };
+          };
+        }
+      ];
+    };
+  };
+}
+```
+
+> **Reverse proxy note:** `trustedProxyHops` defaults to `0` so a single Nginx/Caddy proxy that appends the client IP at the end of `X-Forwarded-For` works out of the box. Do not expose the relay over plain HTTP on the public internet; terminate TLS in your reverse proxy and keep `listenAddress = "127.0.0.1"` with `openFirewall = false`.
+
+#### Option Reference
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `services.askhuman-relay.enable` | `bool` | `false` | Enables the hardened `askhuman-relay` systemd service. |
+| `services.askhuman-relay.package` | `package` | `self.packages.${system}.askhuman-relay` | Relay package to run (`pkgs.askhuman-relay` if using the overlay). |
+| `services.askhuman-relay.listenAddress` | `str` | `"127.0.0.1"` | IP address or hostname passed as `HOST`. |
+| `services.askhuman-relay.port` | `port` | `9000` | TCP port passed as `PORT`. |
+| `services.askhuman-relay.openFirewall` | `bool` | `false` | Adds `port` to `networking.firewall.allowedTCPPorts`. |
+| `services.askhuman-relay.trustedProxyHops` | `int` (`0..8`) | `0` | Passed as `TRUSTED_PROXY_HOPS` (`0` = single reverse proxy, `1` = two proxies, `2` = Tencent SCF). |
+| `services.askhuman-relay.environmentFiles` | `listOf path` | `[ ]` | Systemd `EnvironmentFile` paths containing runtime secrets (`RELAY_HANDLE_KEY`, `APNS_KEY_P8`, `FCM_PRIVATE_KEY`) and provider config. Never copied to `/nix/store`. |
+| `services.askhuman-relay.extraEnv` | `attrsOf str` | `{ }` | Non-secret environment variables written to `/nix/store`. Do not store secrets here. `listenAddress`, `port`, and `trustedProxyHops` take precedence over `HOST`, `PORT`, and `TRUSTED_PROXY_HOPS`. |
+
 ## Self-Update Behavior on Nix
 
 Because binaries inside `/nix/store` are read-only and immutable, AskHuman detects Nix-managed installations and reports updates in externally-managed mode (`UpdateApplyMode::ExternallyManaged`): version checks and release notes still work, while in-place self-updates and Windows manual-prepare actions are hidden/refused with Nix upgrade guidance.
@@ -191,4 +263,5 @@ To upgrade AskHuman:
 
 - **`src-tauri/Cargo.lock`:** No manual hash updates are needed. `packaging/nix/package.nix` uses `cargoLock.lockFile = sourcePath + "/src-tauri/Cargo.lock";`, so `rustPlatform.buildRustPackage` reads the lockfile directly.
 - **App version:** No manual Nix edit is needed. `packaging/nix/package.nix` reads `version` directly from `package.json`.
+- **Relay version and sources:** `packaging/nix/relay.nix` reads `version` from `relay/package.json` and filters inputs with `lib.fileset.toSource` to `relay/package.json`, `relay/src`, and `relay/test`. No hash update is required because `relay/` has zero external npm dependencies.
 - **Adding build-time files:** `packaging/nix/package.nix` filters inputs with `lib.fileset.toSource`. If a build change imports new files outside the currently listed directories (for example, a new shared asset under `ios/`), add that path to `fileset` in [`packaging/nix/package.nix`](./package.nix) and verify with `nix flake check '.?lfs=1' --print-build-logs`.

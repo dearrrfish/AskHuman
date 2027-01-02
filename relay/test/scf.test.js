@@ -6,6 +6,8 @@ const crypto = require('node:crypto');
 const http = require('node:http');
 const http2 = require('node:http2');
 const { once } = require('node:events');
+const { spawn } = require('node:child_process');
+const path = require('node:path');
 const { clientIpFromForwardedFor, createApnsSender, createFcmSender, createServer } = require('../src/adapters/scf');
 const { parseConfig } = require('../src/core');
 
@@ -694,4 +696,62 @@ test('concurrent pushes on a stalled session all retry and share the single repl
 
 test('server module is a plain http server', () => {
   assert.ok(createServer({ env: {}, log: () => {} }) instanceof http.Server);
+});
+
+test('cli entrypoint honors HOST and PORT=0 and exits cleanly on SIGTERM', async () => {
+  const entry = path.join(__dirname, '..', 'src', 'adapters', 'scf.js');
+  const child = spawn(process.execPath, [entry], {
+    env: { PATH: process.env.PATH, HOST: '127.0.0.1', PORT: '0' },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  try {
+    const port = await new Promise((resolve, reject) => {
+      let stderr = '';
+      const timer = setTimeout(() => {
+        reject(new Error(`timed out waiting for relay startup; stderr=${stderr}`));
+      }, 5000);
+      const onError = (err) => {
+        clearTimeout(timer);
+        reject(err);
+      };
+      const onExit = (code, signal) => {
+        clearTimeout(timer);
+        reject(new Error(`relay exited before listening (code=${code}, signal=${signal}); stderr=${stderr}`));
+      };
+      child.once('error', onError);
+      child.once('exit', onExit);
+      child.stderr.on('data', (chunk) => {
+        stderr += chunk.toString('utf8');
+        const match = stderr.match(/askhuman relay listening on 127\.0\.0\.1:(\d+)/);
+        if (match) {
+          clearTimeout(timer);
+          child.off('error', onError);
+          child.off('exit', onExit);
+          resolve(Number(match[1]));
+        }
+      });
+    });
+
+    const res = await fetch(`http://127.0.0.1:${port}/v1/health`, {
+      headers: { connection: 'close' },
+    });
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), {
+      ok: true,
+      v: 1,
+      apns: false,
+      fcm: false,
+      providers: [],
+    });
+
+    const exitPromise = once(child, 'exit');
+    child.kill('SIGTERM');
+    const [code, signal] = await exitPromise;
+    assert.equal(code, 0);
+    assert.equal(signal, null);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill('SIGKILL');
+    }
+  }
 });

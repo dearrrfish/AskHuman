@@ -444,12 +444,31 @@ function createServer({
 }
 
 if (require.main === module) {
-  const port = Number(process.env.PORT || 9000);
+  const portRaw = process.env.PORT;
+  const port = portRaw === undefined || portRaw === '' ? 9000 : Number(portRaw);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(`invalid PORT: ${portRaw}`);
+  }
+  const host = process.env.HOST || '0.0.0.0';
   const server = createServer();
-  server.listen(port, '0.0.0.0', () => {
-    process.stderr.write(`askhuman relay listening on ${port}\n`);
+  server.listen(port, host, () => {
+    const addr = server.address();
+    const bound =
+      addr && typeof addr === 'object'
+        ? addr.family === 'IPv6'
+          ? `[${addr.address}]:${addr.port}`
+          : `${addr.address}:${addr.port}`
+        : `${host}:${port}`;
+    process.stderr.write(`askhuman relay listening on ${bound}\n`);
   });
-  process.on('SIGTERM', () => server.close(() => process.exit(0)));
+  let closing = false;
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    server.close(() => process.exit(0));
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }
 
 module.exports = { clientIpFromForwardedFor, createApnsSender, createFcmSender, createServer };

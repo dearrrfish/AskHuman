@@ -10,33 +10,52 @@
     { self, nixpkgs }:
     let
       inherit (nixpkgs) lib;
-      supportedSystems = [
+      desktopSystems = [
         "x86_64-linux"
         "aarch64-darwin"
       ];
-      forSupportedSystems =
-        f: lib.genAttrs supportedSystems (system: f system nixpkgs.legacyPackages.${system});
+      relaySystems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "aarch64-darwin"
+      ];
+      forDesktopSystems =
+        f: lib.genAttrs desktopSystems (system: f system nixpkgs.legacyPackages.${system});
+      forRelaySystems = f: lib.genAttrs relaySystems (system: f system nixpkgs.legacyPackages.${system});
     in
     {
-      packages = forSupportedSystems (
+      packages = forRelaySystems (
         system: pkgs:
         let
-          askhuman = pkgs.callPackage ./packaging/nix/package.nix { source = self; };
+          askhuman-relay = pkgs.callPackage ./packaging/nix/relay.nix { source = self; };
         in
         {
-          inherit askhuman;
-          default = askhuman;
+          inherit askhuman-relay;
         }
+        // lib.optionalAttrs (builtins.elem system desktopSystems) (
+          let
+            askhuman = pkgs.callPackage ./packaging/nix/package.nix { source = self; };
+          in
+          {
+            inherit askhuman;
+            default = askhuman;
+          }
+        )
       );
 
       overlays.default = import ./packaging/nix/overlay.nix;
+
+      nixosModules = {
+        askhuman-relay = import ./packaging/nix/nixos-module.nix { inherit self; };
+        default = self.nixosModules.askhuman-relay;
+      };
 
       homeManagerModules = {
         askhuman = import ./packaging/nix/hm-module.nix { inherit self; };
         default = self.homeManagerModules.askhuman;
       };
 
-      devShells = forSupportedSystems (
+      devShells = forDesktopSystems (
         system: pkgs: {
           default = pkgs.callPackage ./packaging/nix/devshell.nix {
             askhuman = self.packages.${system}.askhuman;
@@ -44,29 +63,37 @@
         }
       );
 
-      formatter = forSupportedSystems (_system: pkgs: pkgs.nixfmt);
+      formatter = forRelaySystems (_system: pkgs: pkgs.nixfmt);
 
-      checks = forSupportedSystems (
+      checks = forRelaySystems (
         system: pkgs:
-        let
-          askhuman = self.packages.${system}.askhuman;
-        in
         {
-          build = askhuman;
-          smoke-test = pkgs.runCommand "askhuman-smoke-test" { } ''
-            HOME=$(mktemp -d)
-            export HOME
-            bin="${askhuman}/bin/AskHuman"
-            "$bin" --help >/dev/null
-            "$bin" --agent-help >/dev/null
-            "$bin" --scripting-help >/dev/null
-            "$bin" --version >/dev/null
-            touch "$out"
-          '';
-          hm-module-eval = import ./packaging/nix/hm-eval-tests.nix {
+          relay-build = self.packages.${system}.askhuman-relay;
+          nixos-module-eval = import ./packaging/nix/nixos-eval-tests.nix {
             inherit self nixpkgs pkgs;
           };
         }
+        // lib.optionalAttrs (builtins.elem system desktopSystems) (
+          let
+            askhuman = self.packages.${system}.askhuman;
+          in
+          {
+            build = askhuman;
+            smoke-test = pkgs.runCommand "askhuman-smoke-test" { } ''
+              HOME=$(mktemp -d)
+              export HOME
+              bin="${askhuman}/bin/AskHuman"
+              "$bin" --help >/dev/null
+              "$bin" --agent-help >/dev/null
+              "$bin" --scripting-help >/dev/null
+              "$bin" --version >/dev/null
+              touch "$out"
+            '';
+            hm-module-eval = import ./packaging/nix/hm-eval-tests.nix {
+              inherit self nixpkgs pkgs;
+            };
+          }
+        )
       );
     };
 }
